@@ -46,6 +46,11 @@
     const streams = window._remoteStreams || {};
     const owner = new Map();
     Object.keys(streams).forEach((sid) => { if (streams[sid] && streams[sid].stream) owner.set(streams[sid].stream, sid); });
+    // Sound: each person's own audio player (webrtc.js) obeys the group rules here.
+    document.querySelectorAll("audio[data-sink]").forEach((a) => {
+      const wantMuted = !verdict(a.dataset.sink).audio;
+      if (a.muted !== wantMuted) a.muted = wantMuted;
+    });
     document.querySelectorAll("video").forEach((v) => {
       const sid = v.srcObject && owner.get(v.srcObject);
       if (!sid) return;

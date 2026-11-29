@@ -260,6 +260,7 @@ function teardownPeer(sid) {
   const meta = peerMeta[sid];
   delete peerMeta[sid];
   delete window._remoteStreams[sid];
+  removeAudioSink(sid);
 
   if (meta && meta.isHost) {
     // A teacher who reloaded appears under a new identity before the old one is cleared away:
@@ -377,6 +378,7 @@ function createPeerConnection(targetSid, meta, isCaller) {
     if (!stream.getTracks().includes(event.track)) stream.addTrack(event.track);
     watchVideoTrack(event.track, stream);
     window._remoteStreams[targetSid] = { stream, name: meta.name, isHost: meta.isHost };
+    ensureAudioSink(targetSid, stream);
     if (meta.isHost) {
       renderSpotlightStream(stream, meta.name, false);
     } else {
@@ -419,6 +421,20 @@ function meshConnectionChanged(sid, pc) {
   const who = (peerMeta[sid] && peerMeta[sid].name) || sid;
   if (state === "connected") {
     describePath(pc).then((d) => rtcReport("peer-connected", who + " " + d + " (relay = went through TURN)"));
+    setTimeout(async () => {
+      try {
+        const st = await pc.getStats();
+        let inB = 0, outB = 0;
+        st.forEach((r) => {
+          if (r.type === "inbound-rtp" && r.kind === "audio") inB += r.bytesReceived || 0;
+          if (r.type === "outbound-rtp" && r.kind === "audio") outB += r.bytesSent || 0;
+        });
+        const a = audioSinks[sid];
+        rtcReport("audio-check", who + " heard-bytes=" + inB + " sent-bytes=" + outB +
+          " player=" + (a ? (a.paused ? "PAUSED" : "playing") + (a.muted ? "/muted" : "") : "none") +
+          " (heard-bytes 0 = nothing arrives from them; sent-bytes 0 = my mic sends nothing)");
+      } catch (e) { /* ignore */ }
+    }, 6000);
   } else if (state === "failed" || state === "disconnected") {
     rtcReport("peer-" + state, who + " ice=" + pc.iceConnectionState + " (failed with no TURN usually means a mobile/school network blocked direct connection)");
   }
@@ -711,6 +727,7 @@ function sfuTrackSubscribed(track, pub, participant) {
   }
   entry.stream.addTrack(track.mediaStreamTrack);
   watchVideoTrack(track.mediaStreamTrack, entry.stream);
+  ensureAudioSink(sid, entry.stream);
 
   if (meta.isHost) {
     const v = document.querySelector("#spotlight-tile video");
@@ -884,6 +901,77 @@ window.addEventListener("spotlight-changed", () => { if (SFU) sfuQueueApply(); }
 
 /* ---------------- DOM rendering ---------------- */
 
+/* ---------------- Sound: one dedicated audio player per remote person ----------------
+   Sound used to come out of each person's <video> tile. Those tiles are rebuilt,
+   hidden, re-attached and muted by several other parts of the page, and any of that
+   could leave a lesson silent in one direction. Now every remote person has their OWN
+   hidden <audio> player that nothing else touches (only the breakout-room rules in
+   breakout.js may mute it), and the tiles are picture-only. If the browser refuses to
+   start sound without a tap, a big "Turn on sound" button is shown. */
+const audioSinks = {}; // sid -> <audio>
+
+function showSoundButton() {
+  if (document.getElementById("sound-btn")) return;
+  const b = document.createElement("button");
+  b.id = "sound-btn";
+  b.type = "button";
+  b.textContent = "\uD83D\uDD08  Tap here to turn on sound";
+  b.style.cssText = "position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:99999;" +
+    "padding:14px 22px;border:0;border-radius:999px;background:#d97706;color:#fff;font:600 16px system-ui,sans-serif;" +
+    "box-shadow:0 6px 24px rgba(0,0,0,.35);cursor:pointer";
+  b.addEventListener("click", enableSound);
+  document.body.appendChild(b);
+}
+
+function enableSound() {
+  const btn = document.getElementById("sound-btn");
+  if (btn) btn.remove();
+  Object.values(audioSinks).forEach((a) => { a.play().catch(() => {}); });
+}
+["click", "touchend", "keydown"].forEach((ev) => document.addEventListener(ev, () => {
+  if (document.getElementById("sound-btn")) enableSound();
+}, { passive: true }));
+
+function playSink(a) {
+  const p = a.play();
+  if (p && p.catch) {
+    p.catch((err) => {
+      if (err && err.name === "NotAllowedError") {
+        showSoundButton();
+        rtcReport("sound-blocked", "browser needs a tap before it will play sound");
+      }
+    });
+  }
+}
+
+function ensureAudioSink(sid, stream) {
+  if (!stream || !stream.getAudioTracks().length) return;
+  let a = audioSinks[sid];
+  if (!a) {
+    a = document.createElement("audio");
+    a.autoplay = true;
+    a.dataset.sink = sid;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    audioSinks[sid] = a;
+  }
+  if (a.srcObject !== stream) a.srcObject = stream;
+  playSink(a);
+}
+
+function removeAudioSink(sid) {
+  const a = audioSinks[sid];
+  if (!a) return;
+  a.srcObject = null;
+  a.remove();
+  delete audioSinks[sid];
+}
+
+// Safety net: any player that stopped for no good reason is started again.
+setInterval(() => {
+  Object.values(audioSinks).forEach((a) => { if (a.srcObject && a.paused) playSink(a); });
+}, 3000);
+
 // Phone browsers (iPhone Safari especially) are fussy about a <video> that is
 // fed by a live MediaStream: a picture that arrives AFTER the sound, or a
 // <video> that was never told to play, can stay black while the audio plays.
@@ -965,7 +1053,7 @@ function renderSpotlightStream(stream, name, isSelf) {
   const video = document.createElement("video");
   video.autoplay = true;
   video.playsInline = true;
-  video.muted = isSelf;
+  video.muted = true; // picture only: sound comes from the person's own audio player
   video.srcObject = stream;
   tile.insertBefore(video, tile.firstChild);
   startPlayback(video);
@@ -999,7 +1087,7 @@ function upsertFilmstripTile(key, stream, name, isRemote) {
   const video = document.createElement("video");
   video.autoplay = true;
   video.playsInline = true;
-  video.muted = !isRemote; // mute local self-view to avoid echo
+  video.muted = true; // picture only (self-view must not echo; others' sound uses audioSinks)
   video.srcObject = stream;
   tile.appendChild(video);
   startPlayback(video);
