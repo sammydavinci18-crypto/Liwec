@@ -226,6 +226,17 @@ def create_app():
     app = Flask(__name__)
     app.config.from_object(Config)
 
+    # Make application log lines (joins, media connection reports...) show up in
+    # the host's log page (Render > Logs). Without this, INFO lines are dropped.
+    import logging
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    app.logger.setLevel(logging.INFO)
+    _lk = bool(app.config.get("LIVEKIT_URL") and app.config.get("LIVEKIT_API_KEY") and app.config.get("LIVEKIT_API_SECRET"))
+    app.logger.info(
+        "[startup] Lesson video mode: %s | TURN relay configured: %s",
+        "LIVEKIT media server (" + app.config.get("LIVEKIT_URL", "") + ")" if _lk else "peer-to-peer (no media server)",
+        bool(app.config.get("TURN_URLS") or app.config.get("CLOUDFLARE_TURN_KEY_ID")))
+
     # Behind Render's proxy the app would otherwise build http:// links; the
     # student link must come out as https://your-site/join/... so it works when
     # pasted anywhere. (No effect when the proxy headers are absent, e.g. local dev.)

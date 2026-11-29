@@ -40,6 +40,12 @@ window.__dataMode = "normal"; // "normal" | "low" | "audio" — see lowdata.js
 const { roomCode, isHost, userName, hostName, isObserver, livekitUrl } = window.ROOM_CONFIG;
 const SFU = !!livekitUrl;
 window.MEDIA_MODE = SFU ? "sfu" : "mesh";
+socket.on("connect", () => {
+  const ice = ICE_SERVERS.iceServers || [];
+  const hasTurn = JSON.stringify(ice).indexOf("turn:") >= 0 || JSON.stringify(ice).indexOf("turns:") >= 0;
+  rtcReport("page-loaded", "mode=" + window.MEDIA_MODE + " turn=" + hasTurn + " transport=" +
+    (socket.io && socket.io.engine ? socket.io.engine.transport.name : "?") + " ua=" + navigator.userAgent.slice(0, 90));
+});
 
 // Connections from an observing admin (mesh only). Kept apart from
 // peerConnections / peerMeta so they never appear in the participant list or
@@ -57,6 +63,13 @@ function banner(text, opts) {
   window.dispatchEvent(new CustomEvent("net-banner", { detail: Object.assign({ text }, opts || {}) }));
 }
 
+// Tells the server (-> the host's log page) how media is doing in this browser.
+function rtcReport(event, detail) {
+  try { socket.emit("rtc_report", { event, detail }); } catch (e) { /* never matter */ }
+  console.info("[rtc]", event, detail || "");
+}
+window.rtcReport = rtcReport;
+
 /* ---------------- Camera and microphone ---------------- */
 
 function cameraConstraints() {
@@ -71,16 +84,28 @@ window._cameraConstraints = cameraConstraints;
 const AUDIO_CONSTRAINTS = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 
 async function getLocalMedia() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    banner("This browser cannot use the camera or microphone here. Open the link in Chrome or Safari (and make sure the address starts with https).", { kind: "error", sticky: true });
+    rtcReport("no-getUserMedia", "secureContext=" + window.isSecureContext + " ua=" + navigator.userAgent);
+    return new MediaStream();
+  }
   try {
-    return await navigator.mediaDevices.getUserMedia({ video: cameraConstraints(), audio: AUDIO_CONSTRAINTS });
+    const st = await navigator.mediaDevices.getUserMedia({ video: cameraConstraints(), audio: AUDIO_CONSTRAINTS });
+    rtcReport("media-ok", "audio=" + st.getAudioTracks().length + " video=" + st.getVideoTracks().length);
+    return st;
   } catch (err) {
     console.warn("Camera+mic unavailable:", err);
+    rtcReport("camera+mic-failed", (err && err.name) + ": " + (err && err.message));
   }
   // A broken or refused camera must not also cost the person their voice.
   try {
-    return await navigator.mediaDevices.getUserMedia({ audio: AUDIO_CONSTRAINTS });
+    const st = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_CONSTRAINTS });
+    rtcReport("media-audio-only", "camera failed, mic ok");
+    return st;
   } catch (err) {
     console.warn("Mic unavailable, joining without audio/video:", err);
+    rtcReport("mic-failed", (err && err.name) + ": " + (err && err.message));
+    banner("Your microphone is blocked, so nobody can hear you. Allow the microphone for this site in your browser settings, then reload.", { kind: "error", sticky: true });
   }
   return new MediaStream();
 }
@@ -368,10 +393,31 @@ function createPeerConnection(targetSid, meta, isCaller) {
 // train tunnel). "disconnected" often heals by itself; "failed" gets an ICE
 // restart on the same connection, and only if that keeps failing is a brand
 // new connection built. Previously any of these just deleted the person.
+async function describePath(pc) {
+  try {
+    const stats = await pc.getStats();
+    let pair = null;
+    stats.forEach((r) => { if (r.type === "candidate-pair" && (r.selected || (r.nominated && r.state === "succeeded"))) pair = r; });
+    if (!pair) return "no-selected-pair";
+    const local = stats.get(pair.localCandidateId);
+    return "via=" + (local ? local.candidateType + "/" + (local.protocol || "") : "?");
+  } catch (e) { return "stats-error"; }
+}
+
 function meshConnectionChanged(sid, pc) {
   if (peerConnections[sid] !== pc) return;
   clearTimeout(pc._failTimer);
   const state = pc.connectionState;
+  const who = (peerMeta[sid] && peerMeta[sid].name) || sid;
+  if (state === "connected") {
+    describePath(pc).then((d) => rtcReport("peer-connected", who + " " + d + " (relay = went through TURN)"));
+  } else if (state === "failed" || state === "disconnected") {
+    rtcReport("peer-" + state, who + " ice=" + pc.iceConnectionState + " (failed with no TURN usually means a mobile/school network blocked direct connection)");
+  }
+  if (state === "failed" && !window.__turnWarned && window.ROOM_CONFIG.turnMissing) {
+    window.__turnWarned = true;
+    banner("Some people cannot connect to each other: their network blocks direct video calls. The school needs a TURN relay (see the setup notes).", { kind: "warn", sticky: true });
+  }
   if (state === "connected") {
     pc._restarts = 0;
     return;
@@ -543,6 +589,7 @@ function requestSfuToken() {
 socket.on("livekit_token", ({ url, token }) => {
   connectSfu(url, token).catch((err) => {
     console.error("Could not join the media server:", err);
+    rtcReport("livekit-connect-failed", (err && err.message) || err);
     scheduleSfuRetry();
   });
 });
@@ -838,12 +885,21 @@ function startPlayback(video) {
   video.setAttribute("webkit-playsinline", "");
   const p = video.play();
   if (p && p.catch) {
-    p.catch(() => {
+    p.catch((err) => {
+      // Only a real "autoplay not allowed" refusal means sound must wait for a tap.
+      // Any other failure (typically AbortError: the stream was re-attached while a
+      // play() was still starting) must NOT mute the video, or the lesson goes silent.
+      if (!err || err.name !== "NotAllowedError") {
+        if (err && err.name !== "AbortError") rtcReport("play-failed", err.name + ": " + err.message);
+        return;
+      }
       // Sound-on autoplay was refused: show the picture muted rather than nothing,
       // and give the sound back at the first touch.
       if (!video.muted) {
         video.muted = true;
         video._wantsSound = true;
+        banner("Sound is off until you tap the screen. Tap anywhere to hear the lesson.", { kind: "warn", sticky: true });
+        rtcReport("autoplay-blocked", "sound waiting for a tap");
         video.play().catch(() => {});
       }
     });
@@ -851,6 +907,9 @@ function startPlayback(video) {
 }
 
 function giveSoundBack() {
+  if (document.querySelector("video") && Array.from(document.querySelectorAll("video")).some((v) => v._wantsSound)) {
+    banner("", { clear: true });
+  }
   document.querySelectorAll("video").forEach((v) => {
     if (v._wantsSound) {
       v.muted = false;

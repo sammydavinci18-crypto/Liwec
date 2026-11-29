@@ -50,6 +50,10 @@
       const sid = v.srcObject && owner.get(v.srcObject);
       if (!sid) return;
       const ok = verdict(sid);
+      // A video the browser muted itself because sound autoplay was refused
+      // (webrtc.js startPlayback) must stay muted until the person taps: un-muting
+      // it here, without a tap, makes the browser pause it, so nobody hears anyone.
+      if (v._wantsSound) return;
       if (v.dataset.gateOrig === undefined) v.dataset.gateOrig = v.muted ? "1" : "0";
       const wantMuted = !ok.audio || v.dataset.gateOrig === "1";
       if (v.muted !== wantMuted) v.muted = wantMuted;

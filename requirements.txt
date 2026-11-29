@@ -4,6 +4,8 @@ Flask-Login==0.6.3
 Flask-SocketIO==5.3.6
 Flask-Migrate==4.0.7
 python-socketio==5.11.2
+# Lets Socket.IO use real WebSockets in threading mode (without it, long-polling only)
+simple-websocket==1.0.0
 python-dotenv==1.0.1
 
 # Used by storage.py for Supabase Storage's REST API (uploads, signed URLs)

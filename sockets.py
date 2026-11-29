@@ -381,6 +381,11 @@ def handle_join(data):
     }
 
     join_room(room_code)
+    current_app.logger.info(
+        "[room %s] %s joined (%s%s) - %d already in room, media=%s",
+        room_code, name, "host" if is_host else ("observer" if observing else "student"),
+        ", guest" if guest else "", len(existing_peers),
+        "livekit" if rtc.livekit_enabled() else "mesh(peer-to-peer)")
     if not observing:
         JOINED_BEFORE.setdefault(room_code, set()).add(("g", guest.id) if guest else ("u", current_user.id))
 
@@ -472,6 +477,23 @@ def handle_signal(data):
     )
 
 
+@socketio.on("rtc_report")
+def handle_rtc_report(data):
+    """A browser tells us how its camera/microphone and media connection are doing,
+    so a lesson where 'nobody can hear anybody' leaves a trail in the server log.
+    Only short, known fields are logged."""
+    info = CONNECTED.get(request.sid) or {}
+    if not isinstance(data, dict):
+        return
+    def clean(v, n=160):
+        return str(v)[:n].replace("\n", " ")
+    current_app.logger.info(
+        "[rtc] room=%s who=%s(%s) event=%s detail=%s",
+        clean(info.get("room_code", "?"), 40), clean(info.get("name", "?"), 60),
+        "host" if info.get("is_host") else "student",
+        clean(data.get("event")), clean(data.get("detail"), 400))
+
+
 # ---------------------------------------------------------------------------
 # Media server (LiveKit). Lobby, chat, slides etc. stay on Socket.IO; only the
 # audio/video moves. A person's LiveKit identity IS their Socket.IO sid, so the
@@ -487,6 +509,7 @@ def handle_livekit_token(data):
         return
     if not rtc.livekit_enabled():
         return
+    current_app.logger.info("[room %s] LiveKit token issued to %s", info["room_code"], info["name"])
     token = rtc.participant_token(
         info["room_code"], sid, info["name"],
         is_host=info["is_host"], observer=bool(info.get("observer")),

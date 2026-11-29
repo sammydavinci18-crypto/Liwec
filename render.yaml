@@ -6,7 +6,7 @@ services:
     plan: starter           # free plan has no persistent disk — see RECORDINGS_DIR note below
     branch: main
     buildCommand: "pip install -r requirements.txt"
-    startCommand: "gunicorn --worker-class gthread --threads 100 --timeout 120 -w 1 --bind 0.0.0.0:$PORT app:app"
+    startCommand: "gunicorn --worker-class gthread --threads 100 --timeout 120 -w 1 --access-logfile - --error-logfile - --log-level info --capture-output --bind 0.0.0.0:$PORT app:app"
     # Runs once per deploy, after build, before traffic is switched over.
     # Applies any pending migrations (see migrations/). The app also runs
     # this same sync automatically on every worker boot as a resilient
@@ -25,6 +25,8 @@ services:
         sync: false               # set manually in the Render dashboard — see note below
       - key: PYTHON_VERSION
         value: "3.12.7"
+      - key: PYTHONUNBUFFERED       # so print()/log lines reach the Render Logs tab at once
+        value: "1"
       - key: RECORDINGS_DIR
         value: /var/data/recordings
       - key: VERIFICATION_DOCS_DIR
