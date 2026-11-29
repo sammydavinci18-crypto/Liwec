@@ -358,6 +358,14 @@ function createPeerConnection(targetSid, meta, isCaller) {
     const s = pc.addTrack(track, localStream);
     if (track.kind === "video") s._isVideo = true;
   });
+  // Someone whose microphone or camera is blocked or missing must still HEAR and SEE
+  // the others. Without these, a connection with nothing to send has no media in it at
+  // all, so that person gets no sound or picture from anybody.
+  ["audio", "video"].forEach((kind) => {
+    if (!localStream.getTracks().some((t) => t.kind === kind)) {
+      try { pc.addTransceiver(kind, { direction: "recvonly" }); } catch (e) { /* ignore */ }
+    }
+  });
 
   pc.onicecandidate = (event) => {
     if (event.candidate) sendSignal(targetSid, { type: "candidate", candidate: event.candidate });

@@ -178,7 +178,7 @@ class Config:
     # self-hosted setup run your own coturn and list it here, e.g.
     #   ICE_SERVERS=stun:turn.yourschool.org:3478
     # (TURN with credentials: set TURN_USERNAME / TURN_CREDENTIAL too.)
-    ICE_SERVERS = [u.strip() for u in os.environ.get("ICE_SERVERS", "stun:stun.l.google.com:19302").split(",") if u.strip()]
+    ICE_SERVERS = [u.strip() for u in os.environ.get("ICE_SERVERS", "stun:stun.l.google.com:19302,stun:stun.cloudflare.com:3478").split(",") if u.strip()]
     TURN_USERNAME = os.environ.get("TURN_USERNAME", "")
     TURN_CREDENTIAL = os.environ.get("TURN_CREDENTIAL", "")
 
