@@ -566,13 +566,11 @@
 <div class="vd-overlay {{ 'is-host' if is_host else 'is-viewer' }}" id="vd-overlay" role="dialog" aria-label="Video">
   <div class="vd-top">
     <strong id="vd-title"></strong>
-    {% if is_host %}
     <div class="vd-top-actions">
-      <button type="button" class="wb-btn" id="vd-change">Choose another</button>
-      <button type="button" class="wb-btn" id="vd-hide" title="Hide the video on your screen only, to see your class. Everyone else keeps watching.">Hide on my screen</button>
-      <button type="button" class="wb-btn" id="vd-stop">Stop video</button>
+      {% if is_host %}<button type="button" class="wb-btn" id="vd-change">Choose another</button>{% endif %}
+      <button type="button" class="wb-btn" id="vd-hide" title="Hide the video on your screen only, to see the class.">{{ 'Hide on my screen' if is_host else 'See the class' }}</button>
+      {% if is_host %}<button type="button" class="wb-btn" id="vd-stop">Stop video</button>{% endif %}
     </div>
-    {% endif %}
   </div>
   <div class="vd-stage">
     <div id="vd-player"></div>
@@ -591,7 +589,7 @@
   </div>
   {% endif %}
 </div>
-{% if is_host %}<button type="button" class="wb-btn sl-primary vd-peek-btn" id="vd-peek-btn" hidden>Show video</button>{% endif %}
+<button type="button" class="wb-btn sl-primary vd-peek-btn" id="vd-peek-btn" hidden>Show video</button>
 
 <script>
   window.ROOM_CONFIG = {
@@ -633,7 +631,7 @@
 <script src="{{ url_for('static', filename='js/whiteboard.js') }}"></script>
 <script src="{{ url_for('static', filename='js/slideink.js') }}"></script>
 <script src="{{ url_for('static', filename='js/slides.js') }}"></script>
-<script src="{{ url_for('static', filename='js/video.js') }}"></script>
+<script src="{{ url_for('static', filename='js/video.js', v='3') }}"></script>
 <script src="{{ url_for('static', filename='js/classview.js') }}"></script>
 <script src="{{ url_for('static', filename='js/teachtools.js') }}"></script>
 <script src="{{ url_for('static', filename='js/polls.js') }}"></script>

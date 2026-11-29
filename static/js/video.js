@@ -28,6 +28,7 @@
 
   const titleEl = $("vd-title");
   const tapBtn = $("vd-tap");
+  const peekBtn = $("vd-peek-btn");
   const statusEl = $("vd-status");
   const RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
@@ -57,18 +58,28 @@
     return apiPromise;
   }
 
+  // The frame is made here (not by YouTube's script) so it can be locked in: the sandbox
+  // has no "allow-popups" and no "allow-top-navigation", so nothing inside it can open
+  // YouTube or take the student's page away from the lesson.
+  function makeFrame(videoId, start, extra) {
+    const f = document.createElement("iframe");
+    f.src = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(videoId) +
+      "?enablejsapi=1&controls=0&disablekb=1&rel=0&modestbranding=1&playsinline=1&fs=0&iv_load_policy=3" +
+      "&autoplay=1&start=" + Math.floor(start || 0) + "&origin=" + encodeURIComponent(location.origin) + (extra || "");
+    f.allow = "autoplay; encrypted-media; picture-in-picture";
+    f.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation");
+    f.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+    f.setAttribute("tabindex", "-1");
+    return f;
+  }
+
   function buildPlayer(videoId, start) {
     return new Promise((resolve) => {
+      const holder = document.getElementById("vd-player");
+      const frame = makeFrame(videoId, start, isHost ? "&mute=0" : "&mute=1");
+      frame.id = "vd-player";
+      holder.replaceWith(frame);
       player = new window.YT.Player("vd-player", {
-        host: "https://www.youtube-nocookie.com",
-        videoId: videoId,
-        width: "100%",
-        height: "100%",
-        playerVars: {
-          controls: 0, disablekb: 1, rel: 0, modestbranding: 1, playsinline: 1, fs: 0,
-          iv_load_policy: 3, autoplay: 1, start: Math.floor(start || 0), origin: location.origin,
-          mute: isHost ? 0 : 1,
-        },
         events: {
           onReady: () => {
             ready = true;
@@ -96,12 +107,8 @@
     if (player || !s || document.getElementById("vd-fallback")) return;
     const host = document.getElementById("vd-player");
     if (!host) return;
-    const f = document.createElement("iframe");
+    const f = makeFrame(s.id, s.t || 0, "&mute=1");
     f.id = "vd-fallback";
-    f.src = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(s.id) +
-      "?autoplay=1&mute=1&controls=0&playsinline=1&rel=0&modestbranding=1&start=" + Math.floor(s.t || 0);
-    f.allow = "autoplay; encrypted-media; picture-in-picture";
-    f.setAttribute("allowfullscreen", "");
     host.replaceWith(f);
     setStatus("");
   }
@@ -116,13 +123,40 @@
 
   /* ---------- showing and hiding ---------- */
   function show() {
+    syncCallButton(true);
     overlay.classList.add("show");
     document.body.classList.add("video-on");
-    if (isHost) $("vd-peek-btn").hidden = !peeked;
+    peekBtn.hidden = !peeked;
     overlay.classList.toggle("peeked", peeked);
+    fitAboveControls();
+  }
+
+  // The video fills the screen ABOVE the call buttons, so everyone can still reach
+  // mute, camera, chat and leave while it plays.
+  function fitAboveControls() {
+    const bar = document.querySelector(".controls-bar");
+    let h = window.innerHeight;
+    if (bar) {
+      const top = bar.getBoundingClientRect().top;
+      if (top > 120 && top < h) h = top;
+    }
+    overlay.style.height = Math.floor(h) + "px";
+  }
+  window.addEventListener("resize", () => { if (overlay.classList.contains("show")) fitAboveControls(); });
+  window.addEventListener("orientationchange", () => setTimeout(() => { if (overlay.classList.contains("show")) fitAboveControls(); }, 300));
+
+  // The "Video" button in the call bar works like the whiteboard's: while a video is
+  // on, it reads "Stop video" and one tap ends it for everyone.
+  function syncCallButton(on) {
+    const b = document.getElementById("btn-video");
+    if (!b) return;
+    b.classList.toggle("active-on", on);
+    const l = b.querySelector(".ctrl-label");
+    if (l) l.textContent = on ? "Stop video" : "Video";
   }
 
   function stopShowing() {
+    syncCallButton(false);
     overlay.classList.remove("show", "peeked");
     document.body.classList.remove("video-on");
     tapBtn.hidden = true;
@@ -135,8 +169,9 @@
     desired = null;
     hostPlaying = false;
     peeked = false;
-    if (isHost) $("vd-peek-btn").hidden = true;
-    try { if (player && ready) player.stopVideo(); } catch (e) { /* ignore */ }
+    peekBtn.hidden = true;
+    overlay.style.height = "";
+    try { if (player && ready) { player.stopVideo(); } } catch (e) { /* ignore */ }
     const fb = document.getElementById("vd-fallback");
     if (fb) { const d = document.createElement("div"); d.id = "vd-player"; fb.replaceWith(d); }
   }
@@ -148,6 +183,8 @@
     show();
     if (!current || current.id !== s.id) {
       current = { id: s.id };
+      peeked = false;
+      show();
       titleEl.textContent = s.title || "";
       if (!isHost) {
         setStatus("Loading the video\u2026");
@@ -242,6 +279,8 @@
   // this device, ask the server what is playing, when the connection comes back, when
   // the tab is looked at again, and every few seconds.
   if (!isHost) {
+    $("vd-hide").addEventListener("click", () => { peeked = true; show(); });
+    peekBtn.addEventListener("click", () => { peeked = false; show(); });
     const ask = () => { if (socket.connected !== false) socket.emit("video_sync", {}); };
     socket.on("connect", ask);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) ask(); });
@@ -275,7 +314,10 @@
     setTimeout(() => q.focus(), 50);
   }
   function closePanel() { panel.classList.remove("open"); btn.classList.remove("active-on"); }
-  btn.addEventListener("click", () => (panel.classList.contains("open") ? closePanel() : openPanel()));
+  btn.addEventListener("click", () => {
+    if (current) { socket.emit("video_stop", {}); closePanel(); return; }   // a video is on: this ends it
+    panel.classList.contains("open") ? closePanel() : openPanel();
+  });
   $("vd-panel-close").addEventListener("click", closePanel);
 
   /* ---------- search / paste a link ---------- */
@@ -350,7 +392,7 @@
   }
   function startBeat() {
     clearInterval(beat);
-    beat = setInterval(() => { if (hostPlaying) sendState(); syncSeekBar(); }, 3000);
+    beat = setInterval(() => { sendState(); syncSeekBar(); }, 3000);
   }
 
   function setPlayIcon() { playBtn.textContent = hostPlaying ? "Pause" : "Play"; }
@@ -418,8 +460,11 @@
 
   $("vd-stop").addEventListener("click", () => socket.emit("video_stop", {}));
   $("vd-change").addEventListener("click", openPanel);
+  // Leaving the page for good (not just switching apps) ends the video for the class.
+  window.addEventListener("pagehide", (e) => { if (!e.persisted) { try { socket.emit("video_stop", {}); } catch (x) { /* ignore */ } } });
 
   // Hide the video on the teacher's own screen to look at the class; everyone else keeps watching.
   $("vd-hide").addEventListener("click", () => { peeked = true; show(); });
-  $("vd-peek-btn").addEventListener("click", () => { peeked = false; show(); });
+  peekBtn.addEventListener("click", () => { peeked = false; show(); });
+
 })();

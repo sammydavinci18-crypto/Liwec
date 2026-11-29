@@ -685,8 +685,16 @@ VIDEO_RATES = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
 _VIDEO_ID_RE = _re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
+VIDEO_STALE_AFTER = 45   # seconds without a sign of life from the teacher's browser
+
+
 def _video_payload(room_code):
     v = VIDEOS.get(room_code)
+    # The teacher's page reports every few seconds. If it has gone quiet (tab closed,
+    # phone asleep, connection lost) the video is over, so nobody is sent back to it.
+    if v and _time.time() - v.get("beat", v["at"]) > VIDEO_STALE_AFTER:
+        VIDEOS.pop(room_code, None)
+        v = None
     if not v:
         return {"active": False}
     t = v["t"]
@@ -713,7 +721,7 @@ def handle_video_play(data):
         return
     title = str((data or {}).get("title") or "")[:120]
     VIDEOS[room_code] = {"id": video_id, "title": title, "t": 0.0, "playing": True,
-                         "rate": 1.0, "at": _time.time()}
+                         "rate": 1.0, "at": _time.time(), "beat": _time.time()}
     emit("video_state", _video_payload(room_code), room=room_code)   # everyone, the host too
 
 
@@ -732,6 +740,8 @@ def handle_video_ctrl(data):
     info = _host_info(request.sid)
     v = VIDEOS.get(info["room_code"]) if info else None
     if not v:
+        if info:
+            emit("video_state", {"active": False})   # it already ended: close it on the teacher's screen too
         return
     data = data or {}
     try:
@@ -744,7 +754,7 @@ def handle_video_ctrl(data):
         rate = v["rate"]
     if rate not in VIDEO_RATES:
         rate = v["rate"]
-    v.update({"t": t, "playing": bool(data.get("playing")), "rate": rate, "at": _time.time()})
+    v.update({"t": t, "playing": bool(data.get("playing")), "rate": rate, "at": _time.time(), "beat": _time.time()})
     emit("video_state", _video_payload(info["room_code"]), room=info["room_code"], include_self=False)
 
 
@@ -916,6 +926,9 @@ def handle_disconnect():
 
     if info["is_host"]:
         RECORDING.pop(room_code, None)
+        # The teacher left: whatever video was playing is over for the class too.
+        if VIDEOS.pop(room_code, None):
+            emit("video_state", {"active": False}, room=room_code)
         # If the host doesn't come back, end the session for them and save the
         # recording (otherwise it would sit "live" and never be saved).
         meeting_for_save = Meeting.query.filter_by(room_code=room_code).first()

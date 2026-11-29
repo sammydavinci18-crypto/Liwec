@@ -3337,8 +3337,8 @@ body:has(.room-host) .ctrl-btn { height: 46px; min-width: 54px; padding: 4px 8px
    Covers the screen for everyone; the teacher has the controls.
    ========================================================= */
 .vd-overlay {
-  position: fixed; inset: 0; z-index: 136; display: none; flex-direction: column; color: #fff;
-  width: 100%; height: 100%; height: 100dvh; background: #000; overflow: hidden;
+  position: fixed; top: 0; left: 0; right: 0; z-index: 125; display: none; flex-direction: column; color: #fff;
+  width: 100%; height: 100dvh; background: #000; overflow: hidden;
 }
 .vd-overlay.show { display: flex; }
 .vd-overlay.peeked { display: none; }
