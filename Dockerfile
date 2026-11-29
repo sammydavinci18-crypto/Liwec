@@ -14,4 +14,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # Same command as the Procfile / render.yaml.
-CMD gunicorn --worker-class gthread --threads 4 --timeout 120 -w 1 --bind 0.0.0.0:${PORT:-10000} app:app
+CMD gunicorn --worker-class gthread --threads 100 --timeout 120 -w 1 --bind 0.0.0.0:${PORT:-10000} app:app

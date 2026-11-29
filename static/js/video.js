@@ -121,6 +121,20 @@
     } catch (e) { /* ignore */ }
   }
 
+  // Resolves when this person is receiving the teacher (or after 10 seconds, so a call
+  // that never connects cannot keep the video away for ever).
+  function callReady() {
+    const have = () => Object.values(window._remoteStreams || {}).some((r) => r && r.isHost);
+    if (isHost || have()) return Promise.resolve();
+    return new Promise((resolve) => {
+      let t = null;
+      const done = () => { window.removeEventListener("remote-stream", check); clearTimeout(t); resolve(); };
+      const check = () => { if (have()) setTimeout(done, 1500); };   // a moment to settle
+      t = setTimeout(done, 10000);
+      window.addEventListener("remote-stream", check);
+    });
+  }
+
   /* ---------- showing and hiding ---------- */
   function show() {
     syncCallButton(true);
@@ -189,6 +203,11 @@
       if (!isHost) {
         setStatus("Loading the video\u2026");
         clearTimeout(loadTimer);
+        // Someone who joins while a video is already playing: let their call with the
+        // teacher connect FIRST. Loading YouTube at the same moment competes with it for a
+        // weak phone connection, and the student ended up unseen and unheard.
+        await callReady();
+        if (!current || current.id !== s.id) return;
         loadTimer = setTimeout(() => {
           if (!ready) {
             fallbackEmbed(desired);
@@ -200,7 +219,7 @@
       if (!current || current.id !== s.id) return;   // changed again while loading
       if (document.getElementById("vd-fallback")) return;   // already showing the plain frame
       if (!player) {
-        await buildPlayer(s.id, s.t);
+        await buildPlayer(s.id, desired && desired.id === s.id ? desired.t : s.t);
       } else {
         player.loadVideoById({ videoId: s.id, startSeconds: s.t || 0 });
       }

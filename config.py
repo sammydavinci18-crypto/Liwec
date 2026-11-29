@@ -53,7 +53,7 @@ def _postgres_driver(uri: str, have=None):
         if not have("psycopg2") and have("psycopg"):
             uri = "postgresql+psycopg" + uri[len("postgresql"):]
             scheme = "postgresql+psycopg"
-    if scheme == "postgresql+psycopg":
+    if scheme.startswith("postgresql+psycopg") and not scheme.startswith("postgresql+psycopg2"):
         return uri, {"prepare_threshold": None}
     return uri, {}
 

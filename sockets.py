@@ -38,6 +38,11 @@ OBSERVERS = {}
 # display. room_code -> {"deck_id", "title", "pages", "index"}; absent = none.
 SLIDES = {}
 
+# Who has already been let into a room: ("u", user_id) or ("g", guest_id). Someone whose
+# connection dropped, or who reloaded, comes straight back in without the host having to
+# admit them again. A person the host removes is taken off this list.
+JOINED_BEFORE = {}   # room_code -> set of identities
+
 # The student the teacher has put in the spotlight (and maybe invited to speak).
 # room_code -> {"sid", "name", "speak", "accepted"}; absent = nobody.
 CALLON = {}
@@ -204,6 +209,10 @@ def handle_request_to_join(data):
     if guest:
         sid = request.sid
         GUEST_SIDS[sid] = guest.id
+        if ("g", guest.id) in JOINED_BEFORE.get(room_code, set()):
+            ADMITTED.setdefault(room_code, set()).add(sid)    # back after a drop: no waiting
+            emit("join_approved", {})
+            return
         host_sid = _host_sid_for_room(room_code)
         if meeting.guest_auto_admit and host_sid:
             ADMITTED.setdefault(room_code, set()).add(sid)
@@ -237,6 +246,11 @@ def handle_request_to_join(data):
 
     if meeting.is_hosted_by(current_user):
         ADMITTED.setdefault(room_code, set()).add(sid)
+        emit("join_approved", {})
+        return
+
+    if ("u", current_user.id) in JOINED_BEFORE.get(room_code, set()):
+        ADMITTED.setdefault(room_code, set()).add(sid)        # back after a drop: no waiting
         emit("join_approved", {})
         return
 
@@ -285,6 +299,33 @@ def handle_deny_participant(data):
 # Mesh call join / signaling (unchanged flow, just gated behind admission now)
 # ---------------------------------------------------------------------------
 
+def _evict_ghosts(room_code, new_sid, guest):
+    """Remove any older connection of the same person from this room."""
+    for old_sid, old in list(CONNECTED.items()):
+        if old_sid == new_sid or old["room_code"] != room_code or old.get("observer"):
+            continue
+        if guest:
+            same = old.get("guest_id") == guest.id
+        else:
+            same = old.get("guest_id") is None and old.get("user_id") == current_user.id
+        if not same:
+            continue
+        CONNECTED.pop(old_sid, None)
+        ADMITTED.get(room_code, set()).discard(old_sid)
+        try:
+            leave_room(room_code, sid=old_sid)
+        except Exception:  # noqa: BLE001 - the old socket may already be gone
+            pass
+        emit("peer_left", {"sid": old_sid}, room=room_code)
+        sockets_tools.on_leave(old_sid, room_code)
+        if CALLON.get(room_code, {}).get("sid") == old_sid:
+            CALLON.pop(room_code, None)
+            emit("spotlight", {"active": False}, room=room_code)
+        rtc.remove_participant(room_code, old_sid)
+        # Only matters if that old tab is still open (the same account in two windows).
+        socketio.emit("replaced", {}, room=old_sid)
+
+
 @socketio.on("join")
 def handle_join(data):
     room_code = data.get("room_code")
@@ -313,6 +354,13 @@ def handle_join(data):
 
     name = guest.name if guest else current_user.name
 
+    # The same person arriving again (a reload, a dropped connection, a phone that woke
+    # up) must replace their old, dead connection at once. Waiting for the old one to
+    # time out left "ghosts": other people kept trying to call someone who was gone, the
+    # busy-room counter included them, and the newcomer sometimes lost the picture.
+    if not observing:
+        _evict_ghosts(room_code, sid, guest)
+
     # Observers are invisible: never listed to anyone as a peer.
     existing_peers = [
         {"sid": s, "name": info["name"], "is_host": info["is_host"],
@@ -333,6 +381,8 @@ def handle_join(data):
     }
 
     join_room(room_code)
+    if not observing:
+        JOINED_BEFORE.setdefault(room_code, set()).add(("g", guest.id) if guest else ("u", current_user.id))
 
     if guest:
         if not guest.entered_at:
@@ -873,6 +923,10 @@ def handle_host_remove_participant(data):
     if not meeting or not meeting.is_hosted_by(current_user):
         return
     # Removed guests lose their admission and must be let in again by the admin.
+    gone = CONNECTED.get(target_sid)
+    if gone:
+        JOINED_BEFORE.get(room_code, set()).discard(
+            ("g", gone["guest_id"]) if gone.get("guest_id") else ("u", gone.get("user_id")))
     ADMITTED.get(room_code, set()).discard(target_sid)
     rtc.remove_participant(room_code, target_sid)
     if CALLON.get(room_code, {}).get("sid") == target_sid:

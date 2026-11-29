@@ -233,6 +233,24 @@ def create_app():
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
     db.init_app(app)
+
+    # psycopg 3 prepares repeated queries on the server. Behind Supabase's pooler that
+    # gives 'prepared statement "_pg3_0" already exists' (it broke the recordings page).
+    # Switch it off on every new connection, whichever way the driver was chosen.
+    try:
+        from sqlalchemy import event
+
+        def _no_prepared_statements(dbapi_conn, _record):
+            try:
+                if hasattr(dbapi_conn, "prepare_threshold"):
+                    dbapi_conn.prepare_threshold = None
+            except Exception:  # noqa: BLE001 - a driver without the option simply has nothing to switch off
+                pass
+
+        with app.app_context():
+            event.listen(db.engine, "connect", _no_prepared_statements)
+    except Exception as exc:  # noqa: BLE001 - never stop the site from starting over this
+        app.logger.warning("Could not switch off prepared statements: %s", exc)
     migrate.init_app(app, db)
     login_manager.init_app(app)
     socketio.init_app(app)

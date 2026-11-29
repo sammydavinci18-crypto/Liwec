@@ -85,11 +85,44 @@ async function getLocalMedia() {
   return new MediaStream();
 }
 
+let requestedToJoin = false;   // we have asked the server to let us in at least once
+let hasBeenAdmitted = false;
+let socketWasUp = false;
+
+// The connection to the server dropped and came back (a weak network, a phone that slept,
+// the server restarting). The server gave us a NEW identity, so the old calls are dead:
+// clear them and join again. Before this, such a student just sat there, unseen and unheard,
+// until they left and came back by hand.
+socket.on("connect", () => {
+  if (socketWasUp && requestedToJoin && !window.__sessionOver && !window.__replaced) rejoinAfterReconnect();
+  socketWasUp = true;
+});
+
+function rejoinAfterReconnect() {
+  banner("Connection restored. Rejoining the lesson\u2026", { kind: "info" });
+  Object.keys(peerConnections).concat(Object.keys(peerMeta)).forEach((sid) => teardownPeer(sid));
+  Object.keys(observerConnections).forEach((sid) => closeObserverConnection(sid));
+  if (SFU && lkRoom) {
+    const old = lkRoom;
+    lkRoom = null;
+    lkAskedForToken = false;
+    try { old.removeAllListeners(); old.disconnect(); } catch (e) { /* ignore */ }
+  }
+  socket.emit("request_to_join", isObserver ? { room_code: roomCode, observe: true } : { room_code: roomCode });
+}
+
+// The same person opened the lesson somewhere else: that newer window takes over.
+socket.on("replaced", () => {
+  window.__replaced = true;
+  banner("This lesson was opened in another window or device, so this one has been disconnected.", { kind: "warn", sticky: true });
+});
+
 async function initMedia() {
   if (isObserver) {
     // Receive-only: no camera or mic is requested, nothing is sent.
     localStream = new MediaStream();
     window._localStreamRef = localStream;
+    requestedToJoin = true;
     socket.emit("request_to_join", { room_code: roomCode, observe: true });
     return;
   }
@@ -107,15 +140,21 @@ async function initMedia() {
     upsertFilmstripTile("local", localStream, `${userName} (you)`, false);
   }
 
+  requestedToJoin = true;
   socket.emit("request_to_join", { room_code: roomCode });
 }
 
 socket.on("join_approved", () => {
-  window.dispatchEvent(new CustomEvent("admitted"));
+  // Rejoining after a drop must not replay the "welcome" steps (enter prompt, recorder...).
+  if (!hasBeenAdmitted) {
+    hasBeenAdmitted = true;
+    window.dispatchEvent(new CustomEvent("admitted"));
+  }
   socket.emit("join", { room_code: roomCode });
 });
 
 socket.on("waiting_for_host", () => {
+  hasBeenAdmitted = false;   // the admission will be announced again when it comes
   window.dispatchEvent(new CustomEvent("waiting-for-host"));
 });
 
@@ -142,7 +181,7 @@ socket.on("existing_peers", async ({ peers, recording }) => {
     if (SFU) {
       peerMeta[peer.sid] = meta;
     } else {
-      await callPeer(peer.sid, meta);
+      try { await callPeer(peer.sid, meta); } catch (err) { console.warn("Could not call", peer.name, err); }
     }
   }
   if (SFU) {
@@ -198,7 +237,10 @@ function teardownPeer(sid) {
   delete window._remoteStreams[sid];
 
   if (meta && meta.isHost) {
-    clearSpotlight();
+    // A teacher who reloaded appears under a new identity before the old one is cleared away:
+    // only blank the big picture when no other teacher connection is left.
+    const otherHost = Object.keys(peerMeta).some((k) => peerMeta[k] && peerMeta[k].isHost);
+    if (!otherHost) clearSpotlight();
   } else {
     removeFilmstripTile(sid);
   }
@@ -314,6 +356,8 @@ function createPeerConnection(targetSid, meta, isCaller) {
   };
 
   pc.onconnectionstatechange = () => meshConnectionChanged(targetSid, pc);
+  // A call that just sits "connecting" never reports a failure by itself. Check on it.
+  pc._failTimer = setTimeout(() => meshRecover(targetSid, pc), 20000);
 
   if (isHost) meshApplyPolicyAll(); else meshApplyPolicy(pc, targetSid, false);
   notifyParticipantsChanged();
@@ -337,6 +381,8 @@ function meshConnectionChanged(sid, pc) {
     pc._failTimer = setTimeout(() => meshRecover(sid, pc), 4000);
   } else if (state === "failed") {
     meshRecover(sid, pc);
+  } else if (state === "connecting" || state === "new") {
+    pc._failTimer = setTimeout(() => meshRecover(sid, pc), 15000);
   }
 }
 

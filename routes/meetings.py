@@ -308,6 +308,7 @@ def finish_meeting(meeting):
     for waiting_sid in list(sockets.WAITING.pop(meeting.room_code, {})):
         socketio.emit("meeting_ended", {}, room=waiting_sid)
     sockets.ADMITTED.pop(meeting.room_code, None)
+    sockets.JOINED_BEFORE.pop(meeting.room_code, None)
     sockets.OBSERVERS.pop(meeting.room_code, None)
     sockets.clear_slides(meeting.room_code)
     sockets.clear_video(meeting.room_code)
