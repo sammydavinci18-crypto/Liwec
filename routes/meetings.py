@@ -20,6 +20,7 @@ import storage
 import recording_service
 from extensions import db, socketio
 from models import Meeting, MeetingParticipant, ConsultationNote, Recording, generate_guest_token
+from urls import public_url
 
 meetings_bp = Blueprint("meetings", __name__)
 
@@ -92,7 +93,7 @@ def room(room_code):
         is_guest=False,
         viewer_name=current_user.name,
         home_url=url_for("main.dashboard"),
-        guest_url=(url_for("guest.join", token=meeting.guest_token, _external=True)
+        guest_url=(public_url("guest.join", token=meeting.guest_token)
                    if is_host and meeting.guest_token else None),
         attendance_required=(not is_host) and meeting.attendance_required(),
         call_limit_minutes=call_limit_minutes,
@@ -351,7 +352,7 @@ def end_meeting(room_code):
 def guest_link_payload(meeting):
     return {
         "ok": True,
-        "url": url_for("guest.join", token=meeting.guest_token, _external=True),
+        "url": public_url("guest.join", token=meeting.guest_token),
         "open": bool(meeting.guest_link_open),
         "auto_admit": bool(meeting.guest_auto_admit),
     }

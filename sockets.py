@@ -406,7 +406,7 @@ def handle_join(data):
 
     if observing:
         # No peer_joined, no participant row — they just receive.
-        emit("existing_peers", {"peers": existing_peers, "recording": True})
+        emit("existing_peers", {"peers": existing_peers, "recording": True, "me": sid})
         return
 
     if is_host:
@@ -432,7 +432,7 @@ def handle_join(data):
                 _enforce_call_time_limit, app_obj, room_code, meeting.id, limit_minutes
             )
 
-    emit("existing_peers", {"peers": existing_peers, "recording": RECORDING.get(room_code, False)})
+    emit("existing_peers", {"peers": existing_peers, "recording": RECORDING.get(room_code, False), "me": sid})
 
     if room_code in CALLON:
         emit("spotlight", _spotlight_payload(room_code))
@@ -468,7 +468,12 @@ def handle_signal(data):
     # Signals only pass between two people who are both inside the same call.
     sender_info = CONNECTED.get(request.sid)
     target_info = CONNECTED.get(target)
-    if not sender_info or not target_info or sender_info["room_code"] != target_info["room_code"]:
+    if not sender_info:
+        return
+    if not target_info or sender_info["room_code"] != target_info["room_code"]:
+        # The person has gone (a reload gives a new identity). Say so, so the sender
+        # stops waiting on a connection that can never answer.
+        emit("peer_gone", {"sid": target})
         return
     emit(
         "signal",
@@ -476,6 +481,26 @@ def handle_signal(data):
         {"sender": request.sid, "signal": data.get("signal"), "observer": bool(sender_info.get("observer"))},
         room=target,
     )
+
+
+@socketio.on("sync_peers")
+def handle_sync_peers(data):
+    """Who is in the room right now. Browsers ask every few seconds and repair any
+    connection that is missing or belongs to someone who has left, so a lost signal (a
+    teacher's reload, a phone that woke up) can never leave two people unable to hear
+    each other until somebody reloads by hand."""
+    sid = request.sid
+    info = CONNECTED.get(sid)
+    if not info:
+        return
+    room_code = info["room_code"]
+    peers = [
+        {"sid": s, "name": i["name"], "is_host": i["is_host"],
+         "sharing": bool(i.get("sharing")), "data_mode": i.get("data_mode", "normal")}
+        for s, i in CONNECTED.items()
+        if i["room_code"] == room_code and s != sid and not i.get("observer")
+    ]
+    emit("peer_list", {"peers": peers})
 
 
 @socketio.on("rtc_report")

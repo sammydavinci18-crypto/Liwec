@@ -311,8 +311,8 @@ def create_app():
     @app.template_global("guest_link")
     def guest_link(meeting):
         """The full student link for a session ('' if it has none)."""
-        from flask import url_for
-        return url_for("guest.join", token=meeting.guest_token, _external=True) if meeting.guest_token else ""
+        from urls import public_url
+        return public_url("guest.join", token=meeting.guest_token) if meeting.guest_token else ""
 
     @app.template_global("watch_link")
     def watch_link(meeting):

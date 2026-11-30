@@ -24,6 +24,8 @@
 // Set by the server — see meeting_room.html and rtc.py.
 const ICE_SERVERS = {
   iceServers: (window.ROOM_CONFIG && window.ROOM_CONFIG.iceServers) || [],
+  iceCandidatePoolSize: 2, // gather paths before the call starts: connects faster
+  bundlePolicy: "max-bundle", // all sound and picture over one path: fewer things to go wrong
 };
 
 const socket = io();
@@ -115,7 +117,9 @@ function cameraConstraints() {
 }
 window._cameraConstraints = cameraConstraints;
 
-const AUDIO_CONSTRAINTS = true; // plain microphone, as in the usability version
+// Voice is what a lesson is made of: ask for echo cancelling, noise reduction and even
+// volume explicitly, so a student in a noisy room or on a phone speaker is still clear.
+const AUDIO_CONSTRAINTS = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 
 async function getLocalMedia() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -233,7 +237,9 @@ socket.on("join_request_cleared", (data) => {
    People list (both modes)
    ====================================================================== */
 
-socket.on("existing_peers", async ({ peers, recording }) => {
+socket.on("existing_peers", async ({ peers, recording, me }) => {
+  window.__mySid = me || socket.id;
+  startPeerSync();
   window.dispatchEvent(new CustomEvent("recording-status", { detail: { recording: !!recording } }));
   for (const peer of peers) {
     const meta = { name: peer.name, isHost: peer.is_host, sharing: !!peer.sharing, dataMode: peer.data_mode || "normal" };
@@ -260,6 +266,7 @@ socket.on("peer_joined", async ({ sid, name, is_host }) => {
   // In the mesh the newcomer will call us (see existing_peers on their side),
   // so we just wait. In SFU mode their tracks simply appear.
   peerMeta[sid] = Object.assign(peerMeta[sid] || {}, { name, isHost: is_host });
+  if (!peerMeta[sid]._seenAt) peerMeta[sid]._seenAt = Date.now();
   notifyParticipantsChanged();
   // Newcomers never call an observer (they aren't told it exists), so the
   // observer calls them instead.
@@ -267,6 +274,57 @@ socket.on("peer_joined", async ({ sid, name, is_host }) => {
 });
 
 socket.on("peer_left", ({ sid }) => teardownPeer(sid));
+// We tried to reach someone who has already gone (they reloaded: new identity).
+socket.on("peer_gone", ({ sid }) => teardownPeer(sid));
+
+/* ---------------- Keeping everybody connected ----------------
+   Signalling messages can be lost (a teacher reloading, a phone waking up, a flaky
+   network) and a lost message used to mean two people stayed unable to hear each other
+   until somebody reloaded. Now every few seconds each browser asks the server who is in
+   the room and repairs whatever is missing: a person with no working connection is
+   called again, and a connection to someone who has gone is closed. */
+let peerSyncTimer = null;
+function startPeerSync() {
+  if (peerSyncTimer || SFU) return;
+  peerSyncTimer = setInterval(() => { if (socket.connected && !window.__sessionOver) socket.emit("sync_peers", {}); }, 5000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && socket.connected) socket.emit("sync_peers", {}); });
+  window.addEventListener("online", () => { if (socket.connected) socket.emit("sync_peers", {}); });
+}
+
+socket.on("peer_list", async ({ peers }) => {
+  if (SFU) return;
+  const here = new Set(peers.map((p) => p.sid));
+  // Connections to people who are no longer in the room.
+  Object.keys(peerConnections).forEach((sid) => { if (!here.has(sid)) teardownPeer(sid); });
+  const now = Date.now();
+  for (const peer of peers) {
+    const meta = { name: peer.name, isHost: peer.is_host, sharing: !!peer.sharing, dataMode: peer.data_mode || "normal" };
+    const known = peerMeta[peer.sid];
+    if (!known) { peerMeta[peer.sid] = Object.assign({ _seenAt: now }, meta); notifyParticipantsChanged(); }
+    else if (!known._seenAt) known._seenAt = now;
+    const pc = peerConnections[peer.sid];
+    const dead = !pc || pc.connectionState === "closed" || pc.connectionState === "failed";
+    if (!dead || now - peerMeta[peer.sid]._seenAt < 7000) continue;
+    // Both sides notice the gap; only one of them calls (an observer always does, being
+    // invisible to the others).
+    const iCall = isObserver || String(window.__mySid || socket.id) < String(peer.sid);
+    if (!iCall) continue;
+    rtcReport("sync-repair", "calling " + peer.name + " again");
+    try { await callPeer(peer.sid, meta); } catch (err) { console.warn("sync call failed", err); }
+  }
+});
+
+// A page that is being closed or reloaded says goodbye at once, so the others drop it
+// immediately instead of waiting for a timeout, and the new page starts clean.
+window.addEventListener("pagehide", (e) => {
+  if (e.persisted) return;
+  window.__leaving = true;
+  try { socket.disconnect(); } catch (err) { /* ignore */ }
+});
+// A page restored from the back/forward cache comes back with a closed connection.
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted && !window.__sessionOver) { window.__leaving = false; socket.connect(); }
+});
 
 socket.on("data_mode", ({ sid, mode }) => {
   if (peerMeta[sid]) peerMeta[sid].dataMode = mode;
@@ -381,10 +439,17 @@ function sendSignal(target, signal) {
 }
 
 function createPeerConnection(targetSid, meta, isCaller) {
+  const stale = peerConnections[targetSid];
+  if (stale) { clearTimeout(stale._failTimer); try { stale.close(); } catch (e) { /* ignore */ } }
   const pc = new RTCPeerConnection(ICE_SERVERS);
   pc._isCaller = !!isCaller;
   pc._pending = [];
   pc._restarts = 0;
+  pc._makingOffer = false;
+  pc._ignoreOffer = false;
+  // When two people call each other at the same moment, one of them (the "polite" one)
+  // yields. Decided the same way on both sides, from the two identities.
+  pc._polite = String(window.__mySid || socket.id) > String(targetSid);
   peerConnections[targetSid] = pc;
   peerMeta[targetSid] = Object.assign(peerMeta[targetSid] || {}, meta);
   meta = peerMeta[targetSid];
@@ -496,11 +561,14 @@ async function meshRecover(sid, pc) {
   if (pc._restarts > 3) return meshRebuild(sid);
   if (pc._isCaller) {
     try {
+      pc._makingOffer = true;
       const offer = await pc.createOffer({ iceRestart: true });
       await pc.setLocalDescription(offer);
       sendSignal(sid, { type: "offer", sdp: offer });
     } catch (err) {
       console.warn("ICE restart failed:", err);
+    } finally {
+      pc._makingOffer = false;
     }
   } else {
     sendSignal(sid, { type: "restart-request" }); // the other side makes the offer
@@ -529,10 +597,15 @@ async function meshRebuild(sid) {
 
 async function callPeer(targetSid, meta) {
   const pc = createPeerConnection(targetSid, meta, true);
-  // An observer sends nothing, so it must explicitly ask to receive.
-  const offer = await pc.createOffer(isObserver ? { offerToReceiveAudio: true, offerToReceiveVideo: true } : undefined);
-  await pc.setLocalDescription(offer);
-  sendSignal(targetSid, { type: "offer", sdp: offer });
+  try {
+    pc._makingOffer = true;
+    // An observer sends nothing, so it must explicitly ask to receive.
+    const offer = await pc.createOffer(isObserver ? { offerToReceiveAudio: true, offerToReceiveVideo: true } : undefined);
+    await pc.setLocalDescription(offer);
+    sendSignal(targetSid, { type: "offer", sdp: offer });
+  } finally {
+    pc._makingOffer = false;
+  }
 }
 
 function closeObserverConnection(sid) {
@@ -585,45 +658,62 @@ async function handleObserverSignal(sender, signal) {
 
 socket.on("signal", async ({ sender, signal, observer }) => {
   if (SFU) return; // no peer-to-peer signalling when a media server carries the call
-  if (observer && !isObserver) return handleObserverSignal(sender, signal);
-  let pc = peerConnections[sender];
+  try {
+    if (observer && !isObserver) return await handleObserverSignal(sender, signal);
+    let pc = peerConnections[sender];
 
-  if (signal.type === "offer") {
-    const meta = peerMeta[sender] || { name: "Participant", isHost: false };
-    pc = pc || createPeerConnection(sender, meta, false);
-    await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
-    flushCandidates(pc);
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    sendSignal(sender, { type: "answer", sdp: answer });
-  } else if (signal.type === "answer") {
-    if (pc) {
+    if (signal.type === "offer") {
+      const meta = peerMeta[sender] || { name: "Participant", isHost: false };
+      pc = pc || createPeerConnection(sender, meta, false);
+      // Both of us offered at once ("glare"): the polite side backs down and answers,
+      // the other ignores the incoming offer and waits for its own to be answered.
+      const collision = pc._makingOffer || pc.signalingState !== "stable";
+      pc._ignoreOffer = !pc._polite && collision;
+      if (pc._ignoreOffer) return;
       await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
       flushCandidates(pc);
-    }
-  } else if (signal.type === "candidate") {
-    if (!pc) return;
-    // A candidate can arrive while the offer is still being applied.
-    if (pc.remoteDescription) {
-      try {
-        await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
-      } catch (err) {
-        console.warn("Failed to add ICE candidate", err);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      sendSignal(sender, { type: "answer", sdp: answer });
+    } else if (signal.type === "answer") {
+      if (pc && pc.signalingState === "have-local-offer") {
+        await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+        flushCandidates(pc);
       }
-    } else {
-      pc._pending.push(signal.candidate);
-    }
-  } else if (signal.type === "restart-request") {
-    if (pc && pc._isCaller) meshRecover(sender, pc);
-  } else if (signal.type === "rebuild-request") {
-    const meta = peerMeta[sender];
-    if (meta) {
-      if (pc) {
-        clearTimeout(pc._failTimer);
-        pc.close();
-        delete peerConnections[sender];
+    } else if (signal.type === "candidate") {
+      if (!pc) return;
+      // A candidate can arrive while the offer is still being applied.
+      if (pc.remoteDescription) {
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+        } catch (err) {
+          if (!pc._ignoreOffer) console.warn("Failed to add ICE candidate", err);
+        }
+      } else {
+        pc._pending.push(signal.candidate);
       }
-      await callPeer(sender, meta);
+    } else if (signal.type === "restart-request") {
+      if (pc && pc._isCaller) meshRecover(sender, pc);
+    } else if (signal.type === "rebuild-request") {
+      const meta = peerMeta[sender];
+      if (meta) {
+        if (pc) {
+          clearTimeout(pc._failTimer);
+          pc.close();
+          delete peerConnections[sender];
+        }
+        await callPeer(sender, meta);
+      }
+    }
+  } catch (err) {
+    // A failed step must not leave a half-built connection that never recovers:
+    // drop it, and the next sync (a few seconds) builds a fresh one.
+    rtcReport("signal-error", (signal && signal.type) + ": " + ((err && err.message) || err));
+    const bad = peerConnections[sender];
+    if (bad && (bad.signalingState === "closed" || !bad.remoteDescription)) {
+      clearTimeout(bad._failTimer);
+      try { bad.close(); } catch (e) { /* ignore */ }
+      delete peerConnections[sender];
     }
   }
 });
@@ -941,8 +1031,89 @@ window.addEventListener("spotlight-changed", () => { if (SFU) sfuQueueApply(); }
    yourself. The separate hidden <audio> players used in fix v7 are gone. These
    stubs stay so the rest of this file (and breakout.js) keeps working. */
 const audioSinks = {};
-function ensureAudioSink() {}
-function removeAudioSink() {}
+let soundBlocked = false;
+
+function sinkHolder() {
+  let h = document.getElementById("audio-sinks");
+  if (!h) {
+    h = document.createElement("div");
+    h.id = "audio-sinks";
+    h.style.cssText = "position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden";
+    document.body.appendChild(h);
+  }
+  return h;
+}
+
+function soundButton(show) {
+  let b = document.getElementById("sound-btn");
+  if (show && !b) {
+    b = document.createElement("button");
+    b.id = "sound-btn";
+    b.type = "button";
+    b.textContent = "Tap here to turn on the sound";
+    b.style.cssText = "position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:100001;padding:12px 20px;" +
+      "border:0;border-radius:999px;background:#d97706;color:#fff;font:600 15px system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.35)";
+    b.addEventListener("click", unlockSound);
+    document.body.appendChild(b);
+  } else if (!show && b) {
+    b.remove();
+  }
+}
+
+function playSink(a) {
+  const p = a.play();
+  if (p && p.then) {
+    p.then(() => { if (soundBlocked && Object.values(audioSinks).every((x) => !x.paused)) { soundBlocked = false; soundButton(false); } })
+     .catch((err) => {
+       if (err && err.name === "NotAllowedError") {
+         if (!soundBlocked) { soundBlocked = true; rtcReport("autoplay-blocked", "sound waits for a tap"); }
+         soundButton(true);
+       }
+     });
+  }
+}
+
+// Every remote person gets their OWN audio player. The sound no longer depends on a
+// picture tile that is being rebuilt, moved to the gallery, or hidden.
+function ensureAudioSink(sid, stream) {
+  if (!stream || sid === "local") return;
+  let a = audioSinks[sid];
+  if (!a) {
+    a = document.createElement("audio");
+    a.autoplay = true;
+    a.setAttribute("playsinline", "");
+    a.dataset.sink = sid;
+    sinkHolder().appendChild(a);
+    audioSinks[sid] = a;
+  }
+  if (a.srcObject !== stream) a.srcObject = stream;
+  playSink(a);
+}
+
+function removeAudioSink(sid) {
+  const a = audioSinks[sid];
+  if (!a) return;
+  try { a.pause(); a.srcObject = null; } catch (e) { /* ignore */ }
+  a.remove();
+  delete audioSinks[sid];
+}
+
+function unlockSound() {
+  Object.values(audioSinks).forEach(playSink);
+  document.querySelectorAll("video").forEach((v) => { if (v._wantsSound) { v._wantsSound = false; v.muted = true; } });
+}
+["click", "touchend", "keydown"].forEach((ev) => document.addEventListener(ev, () => { if (soundBlocked) unlockSound(); }, { passive: true }));
+
+// Watchdog: a phone that took a call, a tab that was in the background, a stream that
+// was swapped: whatever stopped the sound, it is started again within a few seconds.
+setInterval(() => {
+  Object.entries(audioSinks).forEach(([sid, a]) => {
+    const entry = window._remoteStreams[sid];
+    if (entry && a.srcObject !== entry.stream) a.srcObject = entry.stream;
+    if (a.paused && a.srcObject) playSink(a);
+  });
+}, 2500);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) Object.values(audioSinks).forEach(playSink); });
 
 // Phone browsers (iPhone Safari especially) are fussy about a <video> that is
 // fed by a live MediaStream: a picture that arrives AFTER the sound, or a
@@ -1025,7 +1196,7 @@ function renderSpotlightStream(stream, name, isSelf) {
   const video = document.createElement("video");
   video.autoplay = true;
   video.playsInline = true;
-  video.muted = isSelf; // others' sound plays here; your own preview stays muted
+  video.muted = true; // the picture only: sound comes from this person's own audio player
   video.srcObject = stream;
   tile.insertBefore(video, tile.firstChild);
   startPlayback(video);
@@ -1052,6 +1223,11 @@ function upsertFilmstripTile(key, stream, name, isRemote) {
     tile.id = `tile-${key}`;
     document.getElementById("filmstrip").appendChild(tile);
   }
+  const already = tile.querySelector("video");
+  if (already && already.srcObject === stream) {
+    tile.dataset.name = name;
+    return; // same person, same stream: rebuilding the picture is what made it flicker and drop the sound
+  }
   tile.innerHTML = "";
   tile.classList.remove("is-screen");
   tile.dataset.name = name;
@@ -1059,7 +1235,7 @@ function upsertFilmstripTile(key, stream, name, isRemote) {
   const video = document.createElement("video");
   video.autoplay = true;
   video.playsInline = true;
-  video.muted = !isRemote; // mute local self-view to avoid echo; remote people are heard here
+  video.muted = true; // the picture only: sound comes from this person's own audio player
   video.srcObject = stream;
   tile.appendChild(video);
   startPlayback(video);
