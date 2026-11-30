@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Light-Way International Virtual Academy{% endblock %}
 {% block head %}
-<meta name="description" content="Light-Way International Virtual Academy: Elite Cambridge Pathways From Home. Year 6–8 Bridging, Cambridge Transition and Home Schooling, plus education and business consultancy.">
+<meta name="description" content="Light-Way International Virtual Academy: Elite Cambridge Pathways From Home. Our core services: Bridging, Home Schooling, Academic Consultancy, Cambridge Curriculum Consultancy and Transition.">
 <meta property="og:title" content="Light-Way International Virtual Academy">
 <meta property="og:description" content="Lighting Paths. Empowering Futures.">
 <meta property="og:image" content="{{ url_for('static', filename='img/logo-crest-large.png', _external=True) }}">
@@ -16,6 +16,7 @@
     Light-Way
   </a>
   <nav class="landing-nav-links">
+    <a href="#services">Services</a>
     <a href="#about">About</a>
     <a href="#director">Director</a>
     <a href="#programs">Programmes</a>
@@ -51,6 +52,106 @@
     <ul class="hero-pills" aria-label="Highlights">
       <li>Cambridge pathways</li><li>Live online classes</li><li>Learn from home</li><li>Education &amp; business consultancy</li>
     </ul>
+  </div>
+</section>
+
+<!-- Core services: the first thing visitors read after the hero.
+     To change wording, edit the text inside each <article class="core-service"> below. -->
+<section class="section-band core-services" id="services">
+  <div class="section-inner">
+    <span class="eyebrow eyebrow-dark">Our core services</span>
+    <h2>Five services, one clear path for every learner.</h2>
+    <p class="core-lead">Light-Way supports learners and schools at every stage: from the first steps of bridging, through a move into Cambridge, to schooling at home and expert advice for families and schools. Here is exactly what each service is, who it is for, and what you can expect.</p>
+
+    <nav class="core-jump" aria-label="Jump to a service">
+      <a href="#service-bridging">1. Bridging</a>
+      <a href="#service-homeschooling">2. Home Schooling</a>
+      <a href="#service-academic-consultancy">3. Academic Consultancy</a>
+      <a href="#service-cambridge-consultancy">4. Cambridge Curriculum Consultancy</a>
+      <a href="#service-transition">5. Transition</a>
+    </nav>
+
+    <article class="core-service" id="service-bridging">
+      <div class="core-num" aria-hidden="true">01</div>
+      <div class="core-body">
+        <h3>Bridging (Year 6 to Year 8)</h3>
+        <p class="core-summary">Strong foundations before the Cambridge journey begins.</p>
+        <p>The move from primary to lower secondary is a big step. Bridging gives learners the time, structure and teacher attention to cross it with confidence, so that nothing important is left behind and they arrive in Year 8 ready to learn.</p>
+        <div class="core-cols">
+          <div><h4>Who it is for</h4><p>Learners finishing Year 6 or starting lower secondary who need to strengthen their foundations, and families preparing a child for a Cambridge pathway.</p></div>
+          <div><h4>What it includes</h4>
+            <ul><li>Core literacy and numeracy built up step by step</li><li>Study skills, organisation and exam habits</li><li>Confidence-building through small, live online classes</li><li>Regular feedback so parents can see progress</li></ul></div>
+          <div><h4>The outcome</h4><p>A learner who is secure in the basics, confident in class, and ready for lower secondary.</p></div>
+        </div>
+        <a class="btn btn-primary" href="{{ url_for('auth.register', **{'as': 'student'}) }}">Apply for Bridging</a>
+      </div>
+    </article>
+
+    <article class="core-service" id="service-homeschooling">
+      <div class="core-num" aria-hidden="true">02</div>
+      <div class="core-body">
+        <h3>Home Schooling</h3>
+        <p class="core-summary">Structured, teacher-led learning that fits family life.</p>
+        <p>Learning at home does not have to mean learning alone. Our home schooling service pairs families with real teachers and live online lessons, within a clear weekly rhythm, so children get a proper school experience from the place they know best.</p>
+        <div class="core-cols">
+          <div><h4>Who it is for</h4><p>Families who school at home, or who want to, and want qualified teaching, a clear programme and a way to follow their child's progress.</p></div>
+          <div><h4>What it includes</h4>
+            <ul><li>Live lessons with real teachers, not just recorded videos</li><li>A flexible weekly timetable that works around the family</li><li>Cambridge-oriented content and assessment</li><li>Progress reports and a parent portal to follow your child's learning</li></ul></div>
+          <div><h4>The outcome</h4><p>Structured, supported learning at home, with the flexibility families need and the accountability children deserve.</p></div>
+        </div>
+        <a class="btn btn-primary" href="{{ url_for('auth.register', **{'as': 'parent'}) }}">Sign up as a parent</a>
+      </div>
+    </article>
+
+    <article class="core-service" id="service-academic-consultancy">
+      <div class="core-num" aria-hidden="true">03</div>
+      <div class="core-body">
+        <h3>Academic Consultancy</h3>
+        <p class="core-summary">Clear, expert guidance on learning pathways, for families and for schools.</p>
+        <p>Choosing the right route for a child, or the right academic approach for a school, is easier with an experienced adviser. Academic Consultancy gives you an honest assessment of where you are, a plan for where you want to be, and support to get there.</p>
+        <div class="core-cols">
+          <div><h4>Who it is for</h4><p>Parents and learners deciding on a pathway or curriculum, and schools that want to strengthen teaching, assessment and academic results.</p></div>
+          <div><h4>What it includes</h4>
+            <ul><li>A one-to-one consultation to understand your goals and situation</li><li>Review of the learner's or school's current academic position</li><li>A written, practical plan with recommended next steps</li><li>Follow-up support as the plan is put into action</li></ul></div>
+          <div><h4>The outcome</h4><p>Decisions made with confidence, and a realistic plan you can start on straight away.</p></div>
+        </div>
+        <a class="btn btn-primary" href="{{ url_for('consult.new') }}">Request a consultation</a>
+      </div>
+    </article>
+
+    <article class="core-service" id="service-cambridge-consultancy">
+      <div class="core-num" aria-hidden="true">04</div>
+      <div class="core-body">
+        <h3>Cambridge Curriculum Consultancy</h3>
+        <p class="core-summary">Practical help to understand, plan and deliver the Cambridge curriculum well.</p>
+        <p>The Cambridge curriculum rewards careful planning. We help schools, teachers and families understand how the Cambridge stages and subjects fit together, and how to teach and assess them to a high standard.</p>
+        <div class="core-cols">
+          <div><h4>Who it is for</h4><p>Schools introducing or improving a Cambridge programme, teachers who want to teach it with confidence, and families who want to understand what a Cambridge education involves.</p></div>
+          <div><h4>What it includes</h4>
+            <ul><li>Explaining the Cambridge stages, subjects and expectations</li><li>Curriculum mapping and scheme-of-work planning</li><li>Guidance on Cambridge-style assessment and tracking progress</li><li>Quality and readiness reviews, with clear recommendations</li></ul></div>
+          <div><h4>The outcome</h4><p>A well-organised Cambridge programme that is clear to teachers, learners and parents, and built to stand up to review.</p></div>
+        </div>
+        <a class="btn btn-primary" href="{{ url_for('consult.new') }}">Ask about Cambridge consultancy</a>
+      </div>
+    </article>
+
+    <article class="core-service" id="service-transition">
+      <div class="core-num" aria-hidden="true">05</div>
+      <div class="core-body">
+        <h3>Transition (National Curriculum to Cambridge)</h3>
+        <p class="core-summary">A guided, supported move from your current curriculum into Cambridge.</p>
+        <p>Changing curriculum can feel daunting, because the content, the vocabulary and the style of assessment all differ. Our transition programme starts by finding out exactly what the learner already knows, then closes the gaps at the right pace.</p>
+        <div class="core-cols">
+          <div><h4>Who it is for</h4><p>Learners moving from a national curriculum into Cambridge, and families who want that change to be smooth and well planned.</p></div>
+          <div><h4>What it includes</h4>
+            <ul><li>A gap analysis to see where the learner stands today</li><li>Targeted catch-up lessons in the areas that need it</li><li>Practice with Cambridge-style questions and assessment</li><li>Personalised pacing, so no one is rushed or held back</li></ul></div>
+          <div><h4>The outcome</h4><p>A learner who is settled in the Cambridge curriculum, with the skills and confidence to keep up and move forward.</p></div>
+        </div>
+        <a class="btn btn-primary" href="{{ url_for('auth.register', **{'as': 'student'}) }}">Apply for Transition</a>
+      </div>
+    </article>
+
+    <p class="core-footer-note">Not sure which service fits? <a href="{{ url_for('consult.new') }}">Request a consultation</a> and we will help you choose.</p>
   </div>
 </section>
 

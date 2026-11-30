@@ -67,8 +67,44 @@ function banner(text, opts) {
 function rtcReport(event, detail) {
   try { socket.emit("rtc_report", { event, detail }); } catch (e) { /* never matter */ }
   console.info("[rtc]", event, detail || "");
+  if (window.__debugLog) window.__debugLog(event + " " + (detail || ""));
 }
 window.rtcReport = rtcReport;
+
+/* ---------------- On-screen diagnostics: add ?debug=1 to the room address ---------------- */
+(function () {
+  if (!/[?&]debug=1/.test(location.search)) return;
+  const box = document.createElement("pre");
+  box.style.cssText = "position:fixed;left:8px;top:8px;z-index:100000;max-width:92vw;max-height:60vh;overflow:auto;" +
+    "margin:0;padding:10px;background:rgba(0,0,0,.85);color:#9f9;font:12px/1.35 monospace;border-radius:8px;white-space:pre-wrap";
+  box.id = "rtc-debug";
+  document.addEventListener("DOMContentLoaded", () => document.body.appendChild(box));
+  const lines = [];
+  window.__debugLog = (t) => { lines.push(new Date().toLocaleTimeString() + " " + t); if (lines.length > 14) lines.shift(); };
+  setInterval(async () => {
+    let out = "SOUND CHECK (" + window.MEDIA_MODE + ")\n";
+    const pcs = window.peerConnections || {};
+    const sinks = document.querySelectorAll("audio[data-sink]");
+    const mine = window._localStreamRef;
+    out += "my mic: " + (mine && mine.getAudioTracks().length ? (mine.getAudioTracks()[0].enabled ? "ON" : "MUTED") + "/" + mine.getAudioTracks()[0].readyState : "NONE (blocked or missing)") + "\n";
+    out += "sound button showing: " + !!document.getElementById("sound-btn") + "\n";
+    for (const [sid, pc] of Object.entries(pcs)) {
+      let inB = 0, outB = 0, energy = 0;
+      try { (await pc.getStats()).forEach((r) => {
+        if (r.type === "inbound-rtp" && r.kind === "audio") { inB += r.bytesReceived || 0; energy += r.totalAudioEnergy || 0; }
+        if (r.type === "outbound-rtp" && r.kind === "audio") outB += r.bytesSent || 0;
+      }); } catch (e) { /* ignore */ }
+      const who = (window.peerMeta[sid] && window.peerMeta[sid].name) || sid;
+      const a = document.querySelector('audio[data-sink="' + sid + '"]');
+      out += "\n" + who + ": " + pc.connectionState + " / ice " + pc.iceConnectionState +
+        "\n  I HEAR them: bytes=" + inB + " loudness=" + energy.toFixed(3) + " player=" + (a ? (a.paused ? "PAUSED" : "playing") + (a.muted ? " MUTED" : "") : "none") +
+        "\n  THEY HEAR me: bytes sent=" + outB + "\n";
+    }
+    if (!Object.keys(pcs).length) out += "\n(no connection to anyone yet)\n";
+    out += "\n" + lines.join("\n");
+    box.textContent = out;
+  }, 2000);
+})();
 
 /* ---------------- Camera and microphone ---------------- */
 

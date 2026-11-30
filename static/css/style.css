@@ -3386,3 +3386,26 @@ body:has(.room-host) .ctrl-btn { height: 46px; min-width: 54px; padding: 4px 8px
 /* Admin: deleting recordings to free space */
 .rec-bulk { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
 .rec-pick { display: inline-flex; align-items: center; gap: 6px; font-size: .85rem; margin-bottom: 4px; cursor: pointer; }
+
+/* ---- Core services (first section after the landing hero) ---- */
+.core-services .section-inner { max-width: 1040px; }
+.core-services h2 { max-width: 760px; margin-bottom: 18px; }
+.core-lead { max-width: 760px; font-size: 1.05rem; color: var(--ink-soft); margin: 0 0 22px; }
+.core-jump { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 34px; }
+.core-jump a { padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper-raised); color: var(--ink); font-size: .86rem; font-weight: 600; text-decoration: none; }
+.core-jump a:hover { border-color: var(--amber); color: var(--teal); }
+.core-service { display: grid; grid-template-columns: 72px 1fr; gap: 22px; background: var(--paper-raised); border: 1px solid var(--line); border-left: 5px solid var(--amber); border-radius: var(--radius-lg); padding: 28px 28px 30px; margin: 0 0 22px; box-shadow: var(--shadow-card); scroll-margin-top: 96px; }
+.core-num { font-size: 2.4rem; font-weight: 800; line-height: 1; color: var(--amber); letter-spacing: -.02em; }
+.core-body h3 { font-size: 1.4rem; margin: 0 0 4px; }
+.core-summary { font-weight: 600; color: var(--teal); margin: 0 0 12px; }
+.core-body > p { margin: 0 0 18px; max-width: 760px; }
+.core-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 22px; margin: 0 0 22px; }
+.core-cols h4 { font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-soft); margin: 0 0 8px; }
+.core-cols p { margin: 0; font-size: .93rem; }
+.core-cols ul { margin: 0; padding-left: 18px; font-size: .93rem; }
+.core-cols li { margin-bottom: 5px; }
+.core-footer-note { margin: 26px 0 0; font-size: 1rem; }
+@media (max-width: 640px) {
+  .core-service { grid-template-columns: 1fr; gap: 8px; padding: 22px 18px 24px; }
+  .core-num { font-size: 1.8rem; }
+}
