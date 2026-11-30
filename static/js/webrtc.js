@@ -109,15 +109,13 @@ window.rtcReport = rtcReport;
 /* ---------------- Camera and microphone ---------------- */
 
 function cameraConstraints() {
-  // The media server makes the smaller versions itself, so its teacher can send
-  // HD. In the peer-to-peer mesh every extra pixel is sent once PER viewer.
-  if (SFU && isHost) return { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
-  if (isHost) return true;
-  return { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } };
+  // Back to the usability version: the browser's own default camera settings
+  // for everybody (no forced 640x360 for students, no HD request for teachers).
+  return true;
 }
 window._cameraConstraints = cameraConstraints;
 
-const AUDIO_CONSTRAINTS = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+const AUDIO_CONSTRAINTS = true; // plain microphone, as in the usability version
 
 async function getLocalMedia() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -343,7 +341,7 @@ async function meshApplyPolicy(pc, sid, isObserverConn) {
       // browser starves the picture first and keeps the sound, so students
       // "hear but can't see". The more students, the smaller each copy.
       const n = Object.keys(peerConnections).length;
-      const hostCap = isHost && !SFU ? (n <= 2 ? 800000 : n <= 4 ? 500000 : n <= 6 ? 350000 : 250000) : 0;
+      const hostCap = 0; // usability version: no cap on the teacher's video
       if (mode === "low") {
         params.encodings[0].maxBitrate = 150000;
         params.encodings[0].scaleResolutionDownBy = 2;
@@ -937,76 +935,14 @@ window.addEventListener("spotlight-changed", () => { if (SFU) sfuQueueApply(); }
 
 /* ---------------- DOM rendering ---------------- */
 
-/* ---------------- Sound: one dedicated audio player per remote person ----------------
-   Sound used to come out of each person's <video> tile. Those tiles are rebuilt,
-   hidden, re-attached and muted by several other parts of the page, and any of that
-   could leave a lesson silent in one direction. Now every remote person has their OWN
-   hidden <audio> player that nothing else touches (only the breakout-room rules in
-   breakout.js may mute it), and the tiles are picture-only. If the browser refuses to
-   start sound without a tap, a big "Turn on sound" button is shown. */
-const audioSinks = {}; // sid -> <audio>
-
-function showSoundButton() {
-  if (document.getElementById("sound-btn")) return;
-  const b = document.createElement("button");
-  b.id = "sound-btn";
-  b.type = "button";
-  b.textContent = "\uD83D\uDD08  Tap here to turn on sound";
-  b.style.cssText = "position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:99999;" +
-    "padding:14px 22px;border:0;border-radius:999px;background:#d97706;color:#fff;font:600 16px system-ui,sans-serif;" +
-    "box-shadow:0 6px 24px rgba(0,0,0,.35);cursor:pointer";
-  b.addEventListener("click", enableSound);
-  document.body.appendChild(b);
-}
-
-function enableSound() {
-  const btn = document.getElementById("sound-btn");
-  if (btn) btn.remove();
-  Object.values(audioSinks).forEach((a) => { a.play().catch(() => {}); });
-}
-["click", "touchend", "keydown"].forEach((ev) => document.addEventListener(ev, () => {
-  if (document.getElementById("sound-btn")) enableSound();
-}, { passive: true }));
-
-function playSink(a) {
-  const p = a.play();
-  if (p && p.catch) {
-    p.catch((err) => {
-      if (err && err.name === "NotAllowedError") {
-        showSoundButton();
-        rtcReport("sound-blocked", "browser needs a tap before it will play sound");
-      }
-    });
-  }
-}
-
-function ensureAudioSink(sid, stream) {
-  if (!stream || !stream.getAudioTracks().length) return;
-  let a = audioSinks[sid];
-  if (!a) {
-    a = document.createElement("audio");
-    a.autoplay = true;
-    a.dataset.sink = sid;
-    a.style.display = "none";
-    document.body.appendChild(a);
-    audioSinks[sid] = a;
-  }
-  if (a.srcObject !== stream) a.srcObject = stream;
-  playSink(a);
-}
-
-function removeAudioSink(sid) {
-  const a = audioSinks[sid];
-  if (!a) return;
-  a.srcObject = null;
-  a.remove();
-  delete audioSinks[sid];
-}
-
-// Safety net: any player that stopped for no good reason is started again.
-setInterval(() => {
-  Object.values(audioSinks).forEach((a) => { if (a.srcObject && a.paused) playSink(a); });
-}, 3000);
+/* ---------------- Sound ----------------
+   Same as the usability version: a remote person's sound comes out of their own
+   <video> tile (unmuted); only your own preview is muted so you don't hear
+   yourself. The separate hidden <audio> players used in fix v7 are gone. These
+   stubs stay so the rest of this file (and breakout.js) keeps working. */
+const audioSinks = {};
+function ensureAudioSink() {}
+function removeAudioSink() {}
 
 // Phone browsers (iPhone Safari especially) are fussy about a <video> that is
 // fed by a live MediaStream: a picture that arrives AFTER the sound, or a
@@ -1089,7 +1025,7 @@ function renderSpotlightStream(stream, name, isSelf) {
   const video = document.createElement("video");
   video.autoplay = true;
   video.playsInline = true;
-  video.muted = true; // picture only: sound comes from the person's own audio player
+  video.muted = isSelf; // others' sound plays here; your own preview stays muted
   video.srcObject = stream;
   tile.insertBefore(video, tile.firstChild);
   startPlayback(video);
@@ -1123,7 +1059,7 @@ function upsertFilmstripTile(key, stream, name, isRemote) {
   const video = document.createElement("video");
   video.autoplay = true;
   video.playsInline = true;
-  video.muted = true; // picture only (self-view must not echo; others' sound uses audioSinks)
+  video.muted = !isRemote; // mute local self-view to avoid echo; remote people are heard here
   video.srcObject = stream;
   tile.appendChild(video);
   startPlayback(video);

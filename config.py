@@ -171,14 +171,14 @@ class Config:
     # lesson, further students join with their camera off so the teacher's laptop
     # and everyone's phones are not asked to carry another video. Ignored when
     # LiveKit is configured (the media server has no such limit).
-    MESH_VIDEO_LIMIT = int(os.environ.get("MESH_VIDEO_LIMIT", 8))
+    MESH_VIDEO_LIMIT = int(os.environ.get("MESH_VIDEO_LIMIT", 0))  # 0 = no limit (same as the usability version)
 
     # NAT-traversal servers the browsers use to find each other for video.
     # Comma-separated. The default is a free public STUN server; for a fully
     # self-hosted setup run your own coturn and list it here, e.g.
     #   ICE_SERVERS=stun:turn.yourschool.org:3478
     # (TURN with credentials: set TURN_USERNAME / TURN_CREDENTIAL too.)
-    ICE_SERVERS = [u.strip() for u in os.environ.get("ICE_SERVERS", "stun:stun.l.google.com:19302,stun:stun.cloudflare.com:3478").split(",") if u.strip()]
+    ICE_SERVERS = [u.strip() for u in os.environ.get("ICE_SERVERS", "stun:stun.l.google.com:19302").split(",") if u.strip()]
     TURN_USERNAME = os.environ.get("TURN_USERNAME", "")
     TURN_CREDENTIAL = os.environ.get("TURN_CREDENTIAL", "")
 
@@ -205,6 +205,10 @@ class Config:
     #   LIVEKIT_URL=wss://your-project.livekit.cloud     (what browsers connect to)
     #   LIVEKIT_API_KEY / LIVEKIT_API_SECRET
     # LIVEKIT_HTTP_URL is derived from LIVEKIT_URL (wss->https) unless set.
+    # USE_LIVEKIT must be switched on too. It is OFF by default so calls use the
+    # simple peer-to-peer video of the usability version, even if the LIVEKIT_*
+    # variables are still set on the server. Set USE_LIVEKIT=1 to turn it back on.
+    USE_LIVEKIT = os.environ.get("USE_LIVEKIT", "0").strip().lower() in ("1", "true", "yes", "on")
     LIVEKIT_URL = os.environ.get("LIVEKIT_URL", "").rstrip("/")
     LIVEKIT_HTTP_URL = os.environ.get("LIVEKIT_HTTP_URL", "").rstrip("/")
     LIVEKIT_API_KEY = os.environ.get("LIVEKIT_API_KEY", "")

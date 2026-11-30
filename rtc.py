@@ -102,7 +102,8 @@ def ice_servers(label="user"):
 
 def livekit_enabled(cfg=None):
     cfg = cfg or current_app.config
-    return bool(cfg.get("LIVEKIT_URL") and cfg.get("LIVEKIT_API_KEY") and cfg.get("LIVEKIT_API_SECRET"))
+    return bool(cfg.get("USE_LIVEKIT") and cfg.get("LIVEKIT_URL")
+                and cfg.get("LIVEKIT_API_KEY") and cfg.get("LIVEKIT_API_SECRET"))
 
 
 def _http_base(cfg):

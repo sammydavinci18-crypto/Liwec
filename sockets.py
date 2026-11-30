@@ -439,8 +439,9 @@ def handle_join(data):
 
     # Peer-to-peer only: a busy room can't carry another camera. This person
     # joins audio-only (their browser also stops offering the video options).
+    mesh_limit = current_app.config["MESH_VIDEO_LIMIT"]
     if (not is_host and not rtc.livekit_enabled()
-            and len(existing_peers) >= current_app.config["MESH_VIDEO_LIMIT"]):
+            and mesh_limit > 0 and len(existing_peers) >= mesh_limit):
         emit("mesh_full", {})
 
     emit(

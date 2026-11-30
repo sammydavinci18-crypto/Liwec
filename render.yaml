@@ -37,7 +37,8 @@ services:
       #   sync: false
       # - key: TURN_SECRET
       #   sync: false
-      # LiveKit media server (big classes) and server-side recording:
+      # LiveKit media server (big classes) and server-side recording.
+      # Off by default; needs USE_LIVEKIT=1 as well as the three keys below:
       # - key: LIVEKIT_URL
       #   sync: false
       # - key: LIVEKIT_API_KEY
