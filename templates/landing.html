@@ -48,6 +48,7 @@
       <a class="btn btn-ghost-dark btn-lg" href="{{ url_for('auth.register', **{'as': 'teacher'}) }}">Apply as a teacher</a>
       <a class="btn btn-ghost-dark btn-lg" href="{{ url_for('consult.new') }}">Request a consultation</a>
     </div>
+    <p class="hero-email">Questions? Email us at <a href="mailto:lightwayacademy26@gmail.com">lightwayacademy26@gmail.com</a></p>
     <ul class="hero-pills" aria-label="Highlights">
       <li>Cambridge pathways</li><li>Live online classes</li><li>Learn from home</li><li>Education &amp; business consultancy</li>
     </ul>
@@ -368,6 +369,8 @@
       <a class="btn btn-amber btn-lg" href="{{ url_for('auth.register', **{'as': 'student'}) }}">Apply as a student</a>
       <a class="btn btn-ghost-dark btn-lg" href="{{ url_for('auth.register', **{'as': 'teacher'}) }}">Apply as a teacher</a>
     </div>
+    <p class="cta-email">Or email us at <a href="mailto:lightwayacademy26@gmail.com">lightwayacademy26@gmail.com</a></p>
+    {% include "_social_links.html" %}
   </div>
 </section>
 

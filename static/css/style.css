@@ -3413,3 +3413,11 @@ body:has(.room-host) .ctrl-btn { height: 46px; min-width: 54px; padding: 4px 8px
 /* Merged programmes section: optional photo banner on a programme card */
 .core-photo { grid-column: 1 / -1; display: block; width: 100%; height: auto; max-height: 260px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--radius-lg); margin: 0 0 6px; }
 .core-services .join-note { margin-top: 14px; }
+.footer-contact a { color: inherit; text-decoration: underline; }
+.hero-email, .cta-email { margin: 14px 0 0; font-size: .95rem; color: rgba(255,255,255,.9); }
+.hero-email a, .cta-email a { color: var(--amber); font-weight: 600; text-decoration: underline; }
+.social-links { list-style: none; display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 0; padding: 0; }
+.social-links a { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 50%; border: 1px solid rgba(255,255,255,.35); color: #fff; transition: background .15s ease, color .15s ease, transform .15s ease; }
+.social-links a:hover, .social-links a:focus-visible { background: var(--amber); color: #1a2a26; border-color: var(--amber); transform: translateY(-2px); }
+.social-links svg { width: 20px; height: 20px; }
+.cta-inner .social-links { justify-content: center; }
