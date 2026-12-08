@@ -16,7 +16,6 @@
     Light-Way
   </a>
   <nav class="landing-nav-links">
-    <a href="#services">Services</a>
     <a href="#about">About</a>
     <a href="#director">Director</a>
     <a href="#programs">Programmes</a>
@@ -55,15 +54,15 @@
   </div>
 </section>
 
-<!-- Core services: the first thing visitors read after the hero.
+<!-- Our programmes: the five core services live here, as one single section.
      To change wording, edit the text inside each <article class="core-service"> below. -->
-<section class="section-band core-services" id="services">
+<section class="section-band core-services" id="programs">
   <div class="section-inner">
-    <span class="eyebrow eyebrow-dark">Our core services</span>
-    <h2>Five services, one clear path for every learner.</h2>
-    <p class="core-lead">Light-Way supports learners and schools at every stage: from the first steps of bridging, through a move into Cambridge, to schooling at home and expert advice for families and schools. Here is exactly what each service is, who it is for, and what you can expect.</p>
+    <span class="eyebrow eyebrow-dark">Our programmes</span>
+    <h2>Five programmes, one clear path for every learner.</h2>
+    <p class="core-lead">Light-Way supports learners and schools at every stage: from the first steps of bridging, through a move into Cambridge, to schooling at home and expert advice for families and schools. Here is exactly what each programme is, who it is for, and what you can expect.</p>
 
-    <nav class="core-jump" aria-label="Jump to a service">
+    <nav class="core-jump" aria-label="Jump to a programme">
       <a href="#service-bridging">1. Bridging</a>
       <a href="#service-homeschooling">2. Home Schooling</a>
       <a href="#service-academic-coaching">3. Academic Coaching</a>
@@ -72,6 +71,7 @@
     </nav>
 
     <article class="core-service" id="service-bridging">
+      <img class="core-photo" src="{{ url_for('static', filename='img/program-bridging.jpg') }}" alt="A young learner in headphones waving hello to his teacher on a tablet" loading="lazy" width="740" height="415" style="object-position:40% 25%;">
       <div class="core-num" aria-hidden="true">01</div>
       <div class="core-body">
         <h3>Bridging (Year 6 to Year 8)</h3>
@@ -88,6 +88,7 @@
     </article>
 
     <article class="core-service" id="service-homeschooling">
+      <img class="core-photo" src="{{ url_for('static', filename='img/program-home.jpg') }}" alt="A girl in headphones joining a live lesson from home" loading="lazy" width="740" height="415" style="object-position:30% 35%;">
       <div class="core-num" aria-hidden="true">02</div>
       <div class="core-body">
         <h3>Home Schooling</h3>
@@ -136,6 +137,7 @@
     </article>
 
     <article class="core-service" id="service-transition">
+      <img class="core-photo" src="{{ url_for('static', filename='img/program-transition.jpg') }}" alt="A teenager in headphones taking notes while studying on a laptop" loading="lazy" width="680" height="451" style="object-position:30% 35%;">
       <div class="core-num" aria-hidden="true">05</div>
       <div class="core-body">
         <h3>Transition (National Curriculum to Cambridge)</h3>
@@ -151,7 +153,13 @@
       </div>
     </article>
 
-    <p class="core-footer-note">Not sure which service fits? <a href="{{ url_for('consult.new') }}">Request a consultation</a> and we will help you choose.</p>
+    <p class="core-footer-note">Not sure which programme fits? <a href="{{ url_for('consult.new') }}">Request a consultation</a> and we will help you choose.</p>
+    <div class="hero-actions" style="margin-top:22px;">
+      <a class="btn btn-primary btn-lg" href="{{ url_for('auth.register', **{'as': 'student'}) }}">Apply as a student</a>
+      <a class="btn btn-ghost btn-lg" href="{{ url_for('auth.register', **{'as': 'parent'}) }}">Sign up as a parent</a>
+      <a class="btn btn-ghost btn-lg" href="{{ url_for('pages.admissions') }}">How admissions work</a>
+    </div>
+    <p class="join-note">Already have an account? <a href="{{ url_for('auth.login') }}">Log in</a>.</p>
   </div>
 </section>
 
@@ -194,43 +202,6 @@
       <p>I warmly invite you to join our community.</p>
       <p class="director-sign"><strong>Charles Osojo Osona Omaase</strong><span>Director, Light-Way International Virtual Academy</span></p>
     </div>
-  </div>
-</section>
-
-<!-- Programmes -->
-<section class="section-band section-join" id="programs">
-  <div class="section-inner">
-    <span class="eyebrow eyebrow-dark">Our programmes</span>
-    <h2>Three pathways into a Cambridge education.</h2>
-    <div class="program-grid">
-      <div class="program-card">
-        <img class="program-photo" src="{{ url_for('static', filename='img/program-bridging.jpg') }}" alt="A young learner in headphones waving hello to his teacher on a tablet" loading="lazy" width="740" height="415">
-        <span class="program-num">01</span>
-        <h3>Year 6–Year 8 Bridging</h3>
-        <p>Strong foundations before the Cambridge journey begins.</p>
-        <ul class="program-points"><li>Core literacy &amp; numeracy</li><li>Study skills &amp; confidence</li><li>Ready for lower secondary</li></ul>
-      </div>
-      <div class="program-card">
-        <img class="program-photo" src="{{ url_for('static', filename='img/program-transition.jpg') }}" alt="A teenager in headphones taking notes while studying on a laptop" loading="lazy" width="680" height="451">
-        <span class="program-num">02</span>
-        <h3>National Curriculum to Cambridge Transition</h3>
-        <p>A guided, supported move from your current curriculum into Cambridge.</p>
-        <ul class="program-points"><li>Gap analysis &amp; catch-up</li><li>Cambridge-style assessment</li><li>Personalised pacing</li></ul>
-      </div>
-      <div class="program-card">
-        <img class="program-photo" src="{{ url_for('static', filename='img/program-home.jpg') }}" alt="A girl in headphones joining a live lesson from home" loading="lazy" width="740" height="415">
-        <span class="program-num">03</span>
-        <h3>Home Schooling</h3>
-        <p>Structured, teacher-led learning that fits family life.</p>
-        <ul class="program-points"><li>Live lessons with real teachers</li><li>Flexible weekly rhythm</li><li>Progress families can follow</li></ul>
-      </div>
-    </div>
-    <div class="hero-actions" style="margin-top:28px;">
-      <a class="btn btn-primary btn-lg" href="{{ url_for('auth.register', **{'as': 'student'}) }}">Apply as a student</a>
-      <a class="btn btn-ghost btn-lg" href="{{ url_for('auth.register', **{'as': 'parent'}) }}">Sign up as a parent</a>
-      <a class="btn btn-ghost btn-lg" href="{{ url_for('pages.admissions') }}">How admissions work</a>
-    </div>
-    <p class="join-note">Already have an account? <a href="{{ url_for('auth.login') }}">Log in</a>.</p>
   </div>
 </section>
 

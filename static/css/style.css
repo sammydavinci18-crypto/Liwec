@@ -3409,3 +3409,7 @@ body:has(.room-host) .ctrl-btn { height: 46px; min-width: 54px; padding: 4px 8px
   .core-service { grid-template-columns: 1fr; gap: 8px; padding: 22px 18px 24px; }
   .core-num { font-size: 1.8rem; }
 }
+
+/* Merged programmes section: optional photo banner on a programme card */
+.core-photo { grid-column: 1 / -1; display: block; width: 100%; height: auto; max-height: 260px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--radius-lg); margin: 0 0 6px; }
+.core-services .join-note { margin-top: 14px; }
