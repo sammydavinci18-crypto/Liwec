@@ -615,7 +615,7 @@ def timetable_new():
     minutes = _parse_minutes(form.get("duration_minutes"))
     weeks = form.get("repeat_weeks", default=1, type=int) or 1
 
-    if not cls or not cls.is_active:
+    if form.get("class_id") and (not cls or not cls.is_active):
         flash("Pick a class.", "error")
     elif not teacher or teacher.is_banned or not teacher.is_approved_teacher:
         flash("Pick an approved teacher.", "error")
@@ -630,21 +630,24 @@ def timetable_new():
     elif not 1 <= weeks <= MAX_REPEAT_WEEKS:
         flash(f"Repeat for between 1 and {MAX_REPEAT_WEEKS} weeks.", "error")
     else:
-        times = [start + timedelta(weeks=i) for i in range(weeks)]
+        first = datetime.fromisoformat(form.get("scheduled_time")).weekday()
+        offsets = sorted({(int(d) - first) % 7 for d in form.getlist("days") if d in "0123456" and d}) or [0]
+        times = [start + timedelta(weeks=i, days=d) for i in range(weeks) for d in offsets]
+        class_id = cls.id if cls else None
         for t in times:
-            found = find_conflict(t, minutes, host_id=teacher.id, class_id=cls.id)
+            found = find_conflict(t, minutes, host_id=teacher.id, class_id=class_id)
             if found:
                 flash(_conflict_message(found) + " Nothing was added.", "error")
                 return render(form)
 
-        title = form.get("title", "").strip()[:200] or f"{subject} · {cls.name}"
+        title = form.get("title", "").strip()[:200] or f"{subject} · {cls.name if cls else teacher.name}"
         description = form.get("description", "").strip() or None
-        series_id = secrets.token_hex(6) if weeks > 1 else None
+        series_id = secrets.token_hex(6) if len(times) > 1 else None
         created = []
         for t in times:
             m = Meeting(
                 title=title, host_id=teacher.id, scheduled_time=t, meeting_type="class",
-                description=description, status="scheduled", class_id=cls.id,
+                description=description, status="scheduled", class_id=class_id,
                 subject=subject, duration_minutes=minutes, series_id=series_id,
             )
             db.session.add(m)
@@ -654,12 +657,12 @@ def timetable_new():
             sync_lesson_roster(m)
         db.session.commit()
 
-        roster = class_roster(teacher.id, cls.id)
-        flash(f"Added {len(created)} lesson(s): {cls.name} · {subject} with {teacher.name}. "
+        roster = class_roster(teacher.id, class_id) if cls else []
+        flash(f"Added {len(created)} lesson(s): {cls.name if cls else 'No class'} · {subject} with {teacher.name}. "
               f"{teacher.name} starts each lesson from My lessons and shares its student link.", "success")
         if roster:
             flash(f"{len(roster)} student account(s) placed with {teacher.name} are also on the guest list.", "info")
-        return redirect(url_for("admin.timetable", class_id=cls.id))
+        return redirect(url_for("admin.timetable", class_id=class_id))
     return render(form)
 
 
@@ -1238,6 +1241,91 @@ def unban_user(user_id):
     db.session.commit()
     flash(f"{user.name}'s account has been reinstated.", "success")
     return redirect(url_for("admin.user_detail", user_id=user_id))
+
+
+@admin_bp.route("/admin/users/<int:user_id>/delete", methods=["POST"])
+@login_required
+@admin_required
+def delete_user(user_id):
+    """Permanently removes an account and the personal records tied to it.
+    Sessions the person hosted are kept (history, attendance, recordings) and
+    handed to the admin; upcoming ones are cancelled. Accounts with payment
+    records can't be deleted — ban them instead, so the money trail stays."""
+    from flask import current_app
+    from models import ConsultationNote, ProgressReport, LessonPayment
+
+    user = User.query.get_or_404(user_id)
+    back = redirect(url_for("admin.user_detail", user_id=user_id))
+    if user.id == current_user.id:
+        flash("You can't delete your own account.", "error")
+        return back
+    if user.is_admin:
+        flash("Can't delete another admin from here — change their role first.", "error")
+        return back
+    if (request.form.get("confirm_email") or "").strip().lower() != user.email.lower():
+        flash("Type the account's email address exactly to confirm deletion.", "error")
+        return back
+    if LessonPayment.query.filter_by(user_id=user.id).count():
+        flash(f"{user.name} has lesson payment records, so the account can't be deleted. "
+              "Ban it instead to keep the payment history.", "error")
+        return back
+
+    name = user.name
+    class_ids = set()
+
+    # Verification documents: collect storage keys now, remove files after commit.
+    doc_keys = []
+    for prof in (user.student_profile, user.teacher_profile):
+        if prof is not None:
+            doc_keys += [d.stored_filename for d in prof.documents]
+    if user.student_profile and user.student_profile.class_id:
+        class_ids.add(user.student_profile.class_id)
+
+    # Sessions they hosted: keep the record, cancel what hasn't happened, give to admin.
+    for m in Meeting.query.filter_by(host_id=user.id).all():
+        if m.status in ("scheduled", "live") and not m.ended_at:
+            m.status = "cancelled"
+        m.host_id = current_user.id
+
+    # Records that belong to the person.
+    MeetingInvite.query.filter_by(user_id=user.id).delete(synchronize_session=False)
+    MeetingParticipant.query.filter_by(user_id=user.id).delete(synchronize_session=False)
+    ConsultationNote.query.filter_by(author_id=user.id).delete(synchronize_session=False)
+    MeetingRequest.query.filter_by(requester_id=user.id).delete(synchronize_session=False)
+    ParentStudentLink.query.filter(
+        (ParentStudentLink.parent_id == user.id) | (ParentStudentLink.student_id == user.id)
+    ).delete(synchronize_session=False)
+    StudentTeacherAssignment.query.filter(
+        (StudentTeacherAssignment.student_id == user.id) | (StudentTeacherAssignment.teacher_id == user.id)
+    ).delete(synchronize_session=False)
+    ProgressReport.query.filter(
+        (ProgressReport.student_id == user.id) | (ProgressReport.teacher_id == user.id)
+    ).delete(synchronize_session=False)
+
+    # Things they merely decided / reviewed / posted: keep, drop the pointer.
+    MeetingRequest.query.filter_by(decided_by_id=user.id).update({"decided_by_id": None}, synchronize_session=False)
+    Announcement.query.filter_by(created_by_id=user.id).update({"created_by_id": None}, synchronize_session=False)
+    TeacherProfile.query.filter_by(reviewed_by_id=user.id).update({"reviewed_by_id": None}, synchronize_session=False)
+    StudentProfile.query.filter_by(reviewed_by_id=user.id).update({"reviewed_by_id": None}, synchronize_session=False)
+
+    db.session.flush()
+    db.session.expire_all()
+    user = db.session.get(User, user_id)
+    db.session.delete(user)   # cascades to their teacher/student profile + documents
+    db.session.flush()
+    for cid in class_ids:
+        resync_rosters(class_id=cid)
+    db.session.commit()
+
+    bucket = current_app.config["VERIFICATION_BUCKET"]
+    for key in doc_keys:
+        try:
+            storage.delete_object(bucket, key)
+        except Exception:  # noqa: BLE001 - the account is gone; a leftover file isn't worth failing for
+            pass
+
+    flash(f"{name}'s account has been deleted.", "success")
+    return redirect(url_for("admin.users"))
 
 
 @admin_bp.route("/admin/users/<int:user_id>/toggle-registrar", methods=["POST"])

@@ -233,7 +233,7 @@ def handle_poll_start(data):
     data = data or {}
     tools = cs.tools(info["room_code"])
     tools.poll_seq += 1
-    tools.poll = cs.Poll(tools.poll_seq, data.get("q", ""), data.get("n", 4), data.get("correct"))
+    tools.poll = cs.Poll(tools.poll_seq, data.get("q", ""), data.get("n", 4), data.get("correct"), data.get("options"))
     _poll_to_everyone(info["room_code"])
 
 
@@ -344,7 +344,7 @@ def handle_breakout_start(data):
     room_code = info["room_code"]
     data = data or {}
     tools = cs.tools(room_code)
-    mode = "pairs" if data.get("mode") == "pairs" else "groups"
+    mode = data.get("mode") if data.get("mode") in ("pairs", "manual") else "groups"
     if not tools.breakouts.start(list(_students(room_code)), mode, data.get("value", 2), data.get("minutes", 0)):
         emit("breakout_error", {"message": "You need at least two students in the room to make groups."})
         return
@@ -381,7 +381,7 @@ def handle_breakout_visit(data):
     where = (data or {}).get("where")
     if where not in (None, "all"):
         where = _int_in_range(where, 1, cs.Breakouts.MAX_GROUPS)
-    if cs.tools(info["room_code"]).breakouts.set_visit(where):
+    if cs.tools(info["room_code"]).breakouts.set_visit(where, (data or {}).get("mode")):
         _breakout_to_everyone(info["room_code"])
 
 

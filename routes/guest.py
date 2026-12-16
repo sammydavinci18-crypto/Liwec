@@ -59,6 +59,14 @@ def join(token):
     if current_user.is_authenticated and meeting.entry_state(current_user) in ("host", "ok"):
         return redirect(url_for("meetings.room", room_code=meeting.room_code))
 
+    # One permanent link for class-less weekly lessons: go to the current one.
+    if meeting.series_id and meeting.class_id is None:
+        rows = Meeting.query.filter(Meeting.series_id == meeting.series_id,
+                                    Meeting.status.in_(["scheduled", "live"])).order_by(Meeting.scheduled_time).all()
+        now = next((m for m in rows if m.status == "live" or m.ends_at() > datetime.utcnow()), None)
+        if now and now.id != meeting.id:
+            return redirect(url_for("guest.join", token=now.guest_token))
+
     existing = session_guest(meeting)
     if existing and existing.removed_at:
         return _closed("removed", meeting)

@@ -40,7 +40,11 @@
     const hint = el("p", "tt-hint", "Mark a right answer to make it a quiz. Students will not see it until you reveal it.");
     const go = el("button", "btn btn-primary btn-sm tt-go", "Ask the class");
     go.type = "button";
-    setup.append(q, nRow, cRow, hint, go);
+    const opts = Array.from({ length: 6 }, (_, i) => {
+      const x = el("input", "tt-input"); x.type = "text"; x.maxLength = 120; x.placeholder = "Option " + LETTERS[i];
+      x.addEventListener("keydown", (e) => e.stopPropagation()); return x;
+    });
+    setup.append(q, ...opts, nRow, cRow, hint, go);
 
     function seg(box, items, current, pick) {
       box.textContent = "";
@@ -53,12 +57,13 @@
       });
     }
     function drawSetup() {
+      opts.forEach((x, i) => { x.hidden = i >= n; });
       seg(nBtns, [2, 3, 4, 5, 6].map((v) => [v, String(v)]), n, (v) => { n = v; if (correct !== null && correct >= n) correct = null; drawSetup(); });
       seg(cBtns, [[null, "None"]].concat(Array.from({ length: n }, (_, i) => [i, LETTERS[i]])), correct, (v) => { correct = v; drawSetup(); });
     }
     go.addEventListener("click", () => {
-      socket.emit("poll_start", { q: q.value, n, correct });
-      q.value = "";
+      socket.emit("poll_start", { q: q.value, n, correct, options: opts.slice(0, n).map((x) => x.value) });
+      q.value = ""; opts.forEach((x) => { x.value = ""; });
     });
     q.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") go.click(); });
 
@@ -97,12 +102,14 @@
         const row = el("div", "tt-bar" + (p.correct === i ? " is-correct" : ""));
         const letter = el("span", "tt-bar-letter", LETTERS[i]);
         if (p.correct === i) letter.insertAdjacentHTML("beforeend", window.iconHTML("check"));
+        row.title = p.options[i];
         row.appendChild(letter);
         const track = el("span", "tt-bar-track");
         const fill = el("span", "tt-bar-fill");
         fill.style.width = (c / top * 100) + "%";
         track.appendChild(fill);
         row.append(track, el("span", "tt-bar-count", String(c) + (p.answered ? "  (" + Math.round(c / total * 100) + "%)" : "")));
+        if (p.options[i]) bars.appendChild(el("div", "tt-hint", LETTERS[i] + ". " + p.options[i]));
         bars.appendChild(row);
       });
       if (p.correct !== null && p.right !== null && p.answered) {
@@ -176,8 +183,9 @@
       b.setAttribute("aria-label", "Answer " + LETTERS[i]);
       if (s.mine === i) b.classList.add("is-mine");
       if (s.revealed && s.correct === i) b.classList.add("is-correct");
-      if (s.revealed && s.mine === i && s.correct !== i) b.classList.add("is-wrong");
+      if (s.revealed && s.correct !== null && s.correct !== i) b.classList.add("is-wrong");
       b.appendChild(el("span", "tt-choice-letter", LETTERS[i]));
+      if (s.options[i]) { b.appendChild(el("span", null, s.options[i])); b.setAttribute("aria-label", LETTERS[i] + ": " + s.options[i]); choices.style.gridTemplateColumns = "1fr"; }
       if (s.counts) {
         const total = Math.max(1, s.counts.reduce((a, c) => a + c, 0));
         const bar = el("span", "tt-choice-bar");

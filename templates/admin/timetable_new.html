@@ -12,8 +12,8 @@
     <div class="field-row field-row-2">
       <div class="field">
         <label for="class_id">Class</label>
-        <select id="class_id" name="class_id" required>
-          <option value="">— Choose —</option>
+        <select id="class_id" name="class_id">
+          <option value="">No class (link only)</option>
           {% for c in classes %}<option value="{{ c.id }}" {{ 'selected' if form.get('class_id')|string == c.id|string }}>{{ c.name }}</option>{% endfor %}
         </select>
       </div>
@@ -24,6 +24,10 @@
           {% for t in teachers %}<option value="{{ t.id }}" data-subjects="{{ t.teacher_profile.subjects or '' }}" {{ 'selected' if form.get('teacher_id')|string == t.id|string }}>{{ t.name }}{% if t.teacher_profile.subjects %} — {{ t.teacher_profile.subjects }}{% endif %}</option>{% endfor %}
         </select>
       </div>
+    </div>
+    <div class="field">
+      <span>Days each week <span class="sub">(same time; none = the start date's day)</span></span>
+      {% for d in ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"] %}<label><input type="checkbox" name="days" value="{{ loop.index0 }}"> {{ d }}</label> {% endfor %}
     </div>
     <div class="field">
       <label for="subject">Subject</label>

@@ -33,13 +33,13 @@
       if (!hostState || !hostState.active) return { audio: true, video: true };
       const g = hostState.groups.find((x) => x.members.some((m) => m.sid === sid));
       const heard = hostState.visit === "all" || (g && hostState.visit === g.id);
-      return { audio: !!heard, video: true };                 // the teacher always sees everyone
+      return { audio: !!heard && hostState.mode !== "correct", video: true };                 // the teacher always sees everyone
     }
     if (!myState || !myState.active) return { audio: true, video: true };
     const meta = (window.peerMeta || {})[sid] || {};
     if (meta.isHost) return { audio: !!myState.teacher_here, video: !!myState.teacher_here, label: "Your teacher is with another group" };
     const mate = (myState.mate_sids || []).includes(sid);
-    return { audio: mate, video: mate, label: "In another group" };
+    return { audio: mate && !myState.muted, video: mate, label: "In another group" };
   }
 
   function applyGate() {
@@ -105,11 +105,13 @@
     const nSeg = el("div", "tt-seg"); nRow.appendChild(nSeg);
     const mRow = el("div", "tt-row"); mRow.appendChild(el("span", "tt-label", "Time"));
     const mSeg = el("div", "tt-seg"); mRow.appendChild(mSeg);
+    const picks = {};
+    const pickBox = el("div", "tt-groups");
     const go = el("button", "btn btn-primary btn-sm tt-go", "Start breakout rooms");
     go.type = "button";
     const err = el("p", "tt-error"); err.setAttribute("role", "alert"); err.hidden = true;
     const rec = el("p", "tt-hint", "Students are put in groups at random. Group conversations are part of the lesson recording.");
-    setup.append(count, modeRow, nRow, mRow, rec, go, err);
+    setup.append(count, modeRow, nRow, mRow, pickBox, rec, go, err);
 
     function seg(box, items, current, pick) {
       box.textContent = "";
@@ -128,13 +130,25 @@
     function drawSetup() {
       const n = studentCount();
       count.textContent = n + (n === 1 ? " student is" : " students are") + " in the room now.";
-      seg(modeSeg, [["pairs", "Pairs"], ["groups", "Groups"]], mode, (v) => { mode = v; drawSetup(); });
-      nRow.hidden = mode === "pairs";
+      seg(modeSeg, [["pairs", "Pairs"], ["groups", "Groups"], ["manual", "I choose"]], mode, (v) => { mode = v; drawSetup(); });
+      nRow.hidden = mode !== "groups";
+      pickBox.hidden = mode !== "manual";
+      rec.hidden = mode === "manual";
+      pickBox.textContent = "";
+      const meta = window.peerMeta || {};
+      Object.keys(meta).filter((sid) => !meta[sid].isHost).forEach((sid) => {
+        const row = el("label", "tt-row", meta[sid].name || "Student");
+        const s = el("select", "tt-input");
+        for (let g = 0; g <= 12; g++) s.add(new Option(g ? "Group " + g : "Main room", g));
+        s.value = picks[sid] || 0;
+        s.addEventListener("change", () => { picks[sid] = +s.value; });
+        row.appendChild(s); pickBox.appendChild(row);
+      });
       seg(nSeg, [2, 3, 4, 5, 6, 8].map((v) => [v, String(v)]), groups, (v) => { groups = v; drawSetup(); });
       seg(mSeg, [[0, "Until I end it"], [5, "5 min"], [10, "10 min"], [15, "15 min"], [20, "20 min"]], minutes, (v) => { minutes = v; drawSetup(); });
       go.disabled = n < 2;
     }
-    go.addEventListener("click", () => { err.hidden = true; socket.emit("breakout_start", { mode, value: groups, minutes }); });
+    go.addEventListener("click", () => { err.hidden = true; socket.emit("breakout_start", { mode, value: mode === "manual" ? picks : groups, minutes }); });
     window.addEventListener("participants-changed", () => { if (!hostState || !hostState.active) drawSetup(); });
     socket.on("breakout_error", ({ message }) => { err.textContent = message; err.hidden = false; });
 
@@ -156,7 +170,13 @@
       e.stopPropagation();
       if (e.key === "Enter" && msg.value.trim()) { socket.emit("breakout_broadcast", { message: msg.value }); msg.value = ""; }
     });
-    talk.append(allBtn);
+    const next = el("button", "btn btn-ghost btn-sm", "Listen to next group"); next.type = "button";
+    next.addEventListener("click", () => {
+      const g = hostState.groups;
+      const i = g.findIndex((x) => x.id === hostState.visit);
+      socket.emit("breakout_visit", { where: g[(i + 1) % g.length].id, mode: "listen" });
+    });
+    talk.append(next, allBtn);
     const list = el("div", "tt-groups");
     const end = el("button", "btn btn-danger btn-sm tt-go", "Bring everyone back"); end.type = "button";
     end.addEventListener("click", () => socket.emit("breakout_end", {}));
@@ -172,7 +192,7 @@
       setLeft(s.left);
       tick();
       listening.textContent = "You can hear: " + (s.visit === "all" ? "everyone (you are talking to the whole class)" :
-        s.visit ? (s.groups.find((g) => g.id === s.visit) || { name: "a group" }).name : "nobody. Visit a group to join it.");
+        s.visit ? (s.groups.find((g) => g.id === s.visit) || { name: "a group" }).name + ({ listen: " (they cannot hear you)", correct: ": muted, they hear only you", join: " (they can hear you)" })[s.mode] : "nobody. Visit a group to join it.");
       allBtn.classList.toggle("is-on", s.visit === "all");
       allBtn.textContent = s.visit === "all" ? "Stop talking to everyone" : "Talk to everyone";
       plus.hidden = s.left == null && false;
@@ -182,10 +202,14 @@
         const box = el("div", "tt-group" + (s.visit === g.id ? " is-visited" : ""));
         const head = el("div", "tt-group-head");
         head.appendChild(el("strong", null, g.name + " (" + g.members.length + ")"));
-        const visit = el("button", "btn btn-sm " + (s.visit === g.id ? "btn-primary" : "btn-ghost"), s.visit === g.id ? "Leave" : "Visit");
-        visit.type = "button";
-        visit.addEventListener("click", () => socket.emit("breakout_visit", { where: s.visit === g.id ? null : g.id }));
-        head.appendChild(visit);
+        [["listen", "Listen"], ["join", "Join"], ["correct", "Mute & correct"]].forEach(([mode, label]) => {
+          const on = s.visit === g.id && s.mode === mode;
+          const b = el("button", "btn btn-sm " + (on ? "btn-primary" : "btn-ghost"), on ? "Leave" : label);
+          b.type = "button";
+          b.addEventListener("click", () => socket.emit("breakout_visit", { where: on ? null : g.id, mode }));
+          head.appendChild(b);
+        });
+        head.style.flexWrap = "wrap";
         box.appendChild(head);
         g.members.forEach((m) => {
           const row = el("div", "tt-member");
@@ -267,6 +291,7 @@
     title.textContent = s.group.name;
     let text = s.mates.length ? "with " + s.mates.join(", ") : "on your own for now";
     if (s.everyone) text += " · your teacher is talking to everyone";
+    else if (s.muted) text += " · your teacher is speaking, please listen";
     else if (s.teacher_here) text += " · your teacher is here";
     who.textContent = text;
     setLeft(s.left);

@@ -294,10 +294,12 @@ LETTERS = "ABCDEF"
 
 
 class Poll:
-    def __init__(self, poll_id, question="", n=4, correct=None):
+    def __init__(self, poll_id, question="", n=4, correct=None, options=None):
+        options = [str(o).strip()[:120] for o in (options if isinstance(options, list) else [])][:6]
         self.id = poll_id
         self.question = (question or "").strip()[:300]
         self.n = int(_num(n, 2, 6, 4))
+        self.options = (options + [""] * 6)[:self.n]
         self.correct = correct if isinstance(correct, int) and 0 <= correct < self.n else None
         self.open = True
         self.shared = False                          # students may see the live count
@@ -340,7 +342,7 @@ class Poll:
         right = None
         if self.is_quiz:
             right = sum(1 for c in self.answers.values() if c == self.correct)
-        return {"id": self.id, "q": self.question, "n": self.n, "open": self.open,
+        return {"id": self.id, "q": self.question, "n": self.n, "options": self.options, "open": self.open,
                 "shared": self.shared, "revealed": self.revealed, "correct": self.correct,
                 "counts": self.counts(), "answered": len(self.answers), "total": len(roster),
                 "waiting": waiting, "right": right}
@@ -348,7 +350,7 @@ class Poll:
     def public_view(self, sid=None):
         """What a student sees. The right answer stays secret until it is revealed."""
         show_counts = self.shared or self.revealed
-        return {"id": self.id, "q": self.question, "n": self.n, "open": self.open,
+        return {"id": self.id, "q": self.question, "n": self.n, "options": self.options, "open": self.open,
                 "mine": self.answers.get(sid), "shared": show_counts,
                 "counts": self.counts() if show_counts else None,
                 "revealed": self.revealed, "correct": self.correct if self.revealed else None,
@@ -392,7 +394,16 @@ class Breakouts:
         return buckets
 
     def start(self, sids, mode, value, minutes=0):
-        buckets = self.plan(sids, mode, value)
+        if mode == "manual":
+            picks = value if isinstance(value, dict) else {}
+            by = {}
+            for sid in sids:
+                g = int(_num(picks.get(sid), 0, self.MAX_GROUPS, 0))
+                if g:
+                    by.setdefault(g, []).append(sid)
+            buckets = [by[g] for g in sorted(by)]
+        else:
+            buckets = self.plan(sids, mode, value)
         if not buckets:
             return False
         self.groups = [{"id": i + 1, "name": "Pair %d" % (i + 1) if mode == "pairs" else "Group %d" % (i + 1),
@@ -447,9 +458,11 @@ class Breakouts:
         smallest["members"].append(sid)
         return smallest
 
-    def set_visit(self, where):
+    def set_visit(self, where, mode="join"):
         if where is None or where == "all" or any(g["id"] == where for g in self.groups):
             self.visit = where
+            # listen: silent. correct: group muted while the teacher talks.
+            self.mode = mode if mode in ("listen", "correct") and where not in (None, "all") else "join"
             return True
         return False
 
@@ -467,7 +480,7 @@ class Breakouts:
 
     # -- what people are told
     def host_view(self, names):
-        return {"active": self.active, "visit": self.visit, "left": self.seconds_left(),
+        return {"active": self.active, "visit": self.visit, "mode": getattr(self, "mode", "join"), "left": self.seconds_left(),
                 "groups": [{"id": g["id"], "name": g["name"],
                             "members": [{"sid": s, "name": names.get(s, "Student")} for s in g["members"]]}
                            for g in self.groups]}
@@ -480,7 +493,8 @@ class Breakouts:
                 "mates": sorted(names.get(s, "Student") for s in g["members"] if s != sid),
                 "mate_sids": [s for s in g["members"] if s != sid],
                 "left": self.seconds_left(),
-                "teacher_here": self.visit == "all" or self.visit == g["id"],
+                "teacher_here": self.visit == "all" or (self.visit == g["id"] and getattr(self, "mode", "join") != "listen"),
+                "muted": self.visit == g["id"] and getattr(self, "mode", "join") == "correct",
                 "everyone": self.visit == "all"}
 
 
