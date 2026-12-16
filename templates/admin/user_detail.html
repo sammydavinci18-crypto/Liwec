@@ -88,6 +88,22 @@
       {% endif %}
     </div>
     {% endif %}
+
+    {% if user.id != current_user.id and not user.is_admin %}
+    <div class="booking-card moderation-card">
+      <h3>Delete account</h3>
+      <p class="sub">Permanently removes {{ user.name }}, their application and documents, invites, requests and links. Sessions they hosted are kept and upcoming ones are cancelled. This can't be undone. To just block access, ban the account instead.</p>
+      <form method="POST" action="{{ url_for('admin.delete_user', user_id=user.id) }}"
+            data-confirm="{{ user.name }} and their records will be permanently deleted."
+            data-confirm-title="Delete this account?" data-confirm-action="Delete account" data-confirm-tone="danger">
+        <div class="field">
+          <label for="confirm_email">Type <strong>{{ user.email }}</strong> to confirm</label>
+          <input type="text" id="confirm_email" name="confirm_email" autocomplete="off" required>
+        </div>
+        <button type="submit" class="btn btn-danger btn-block">Delete account</button>
+      </form>
+    </div>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

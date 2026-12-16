@@ -1240,6 +1240,91 @@ def unban_user(user_id):
     return redirect(url_for("admin.user_detail", user_id=user_id))
 
 
+@admin_bp.route("/admin/users/<int:user_id>/delete", methods=["POST"])
+@login_required
+@admin_required
+def delete_user(user_id):
+    """Permanently removes an account and the personal records tied to it.
+    Sessions the person hosted are kept (history, attendance, recordings) and
+    handed to the admin; upcoming ones are cancelled. Accounts with payment
+    records can't be deleted — ban them instead, so the money trail stays."""
+    from flask import current_app
+    from models import ConsultationNote, ProgressReport, LessonPayment
+
+    user = User.query.get_or_404(user_id)
+    back = redirect(url_for("admin.user_detail", user_id=user_id))
+    if user.id == current_user.id:
+        flash("You can't delete your own account.", "error")
+        return back
+    if user.is_admin:
+        flash("Can't delete another admin from here — change their role first.", "error")
+        return back
+    if (request.form.get("confirm_email") or "").strip().lower() != user.email.lower():
+        flash("Type the account's email address exactly to confirm deletion.", "error")
+        return back
+    if LessonPayment.query.filter_by(user_id=user.id).count():
+        flash(f"{user.name} has lesson payment records, so the account can't be deleted. "
+              "Ban it instead to keep the payment history.", "error")
+        return back
+
+    name = user.name
+    class_ids = set()
+
+    # Verification documents: collect storage keys now, remove files after commit.
+    doc_keys = []
+    for prof in (user.student_profile, user.teacher_profile):
+        if prof is not None:
+            doc_keys += [d.stored_filename for d in prof.documents]
+    if user.student_profile and user.student_profile.class_id:
+        class_ids.add(user.student_profile.class_id)
+
+    # Sessions they hosted: keep the record, cancel what hasn't happened, give to admin.
+    for m in Meeting.query.filter_by(host_id=user.id).all():
+        if m.status in ("scheduled", "live") and not m.ended_at:
+            m.status = "cancelled"
+        m.host_id = current_user.id
+
+    # Records that belong to the person.
+    MeetingInvite.query.filter_by(user_id=user.id).delete(synchronize_session=False)
+    MeetingParticipant.query.filter_by(user_id=user.id).delete(synchronize_session=False)
+    ConsultationNote.query.filter_by(author_id=user.id).delete(synchronize_session=False)
+    MeetingRequest.query.filter_by(requester_id=user.id).delete(synchronize_session=False)
+    ParentStudentLink.query.filter(
+        (ParentStudentLink.parent_id == user.id) | (ParentStudentLink.student_id == user.id)
+    ).delete(synchronize_session=False)
+    StudentTeacherAssignment.query.filter(
+        (StudentTeacherAssignment.student_id == user.id) | (StudentTeacherAssignment.teacher_id == user.id)
+    ).delete(synchronize_session=False)
+    ProgressReport.query.filter(
+        (ProgressReport.student_id == user.id) | (ProgressReport.teacher_id == user.id)
+    ).delete(synchronize_session=False)
+
+    # Things they merely decided / reviewed / posted: keep, drop the pointer.
+    MeetingRequest.query.filter_by(decided_by_id=user.id).update({"decided_by_id": None}, synchronize_session=False)
+    Announcement.query.filter_by(created_by_id=user.id).update({"created_by_id": None}, synchronize_session=False)
+    TeacherProfile.query.filter_by(reviewed_by_id=user.id).update({"reviewed_by_id": None}, synchronize_session=False)
+    StudentProfile.query.filter_by(reviewed_by_id=user.id).update({"reviewed_by_id": None}, synchronize_session=False)
+
+    db.session.flush()
+    db.session.expire_all()
+    user = db.session.get(User, user_id)
+    db.session.delete(user)   # cascades to their teacher/student profile + documents
+    db.session.flush()
+    for cid in class_ids:
+        resync_rosters(class_id=cid)
+    db.session.commit()
+
+    bucket = current_app.config["VERIFICATION_BUCKET"]
+    for key in doc_keys:
+        try:
+            storage.delete_object(bucket, key)
+        except Exception:  # noqa: BLE001 - the account is gone; a leftover file isn't worth failing for
+            pass
+
+    flash(f"{name}'s account has been deleted.", "success")
+    return redirect(url_for("admin.users"))
+
+
 @admin_bp.route("/admin/users/<int:user_id>/toggle-registrar", methods=["POST"])
 @login_required
 @admin_required
