@@ -54,18 +54,18 @@ def join(token):
     if meeting is None:
         return _closed("invalid", status=404)
 
-    # People with an account who already belong in this session (the host, or
-    # someone the admin invited) use their normal door.
-    if current_user.is_authenticated and meeting.entry_state(current_user) in ("host", "ok"):
-        return redirect(url_for("meetings.room", room_code=meeting.room_code))
-
-    # One permanent link for class-less weekly lessons: go to the current one.
-    if meeting.series_id and meeting.class_id is None:
+    # One permanent link per weekly lesson: go to the current week's one.
+    if meeting.series_id:
         rows = Meeting.query.filter(Meeting.series_id == meeting.series_id,
                                     Meeting.status.in_(["scheduled", "live"])).order_by(Meeting.scheduled_time).all()
         now = next((m for m in rows if m.status == "live" or m.ends_at() > datetime.utcnow()), None)
         if now and now.id != meeting.id:
             return redirect(url_for("guest.join", token=now.guest_token))
+
+    # People with an account who already belong in this session (the host, or
+    # someone the admin invited) use their normal door.
+    if current_user.is_authenticated and meeting.entry_state(current_user) in ("host", "ok"):
+        return redirect(url_for("meetings.room", room_code=meeting.room_code))
 
     existing = session_guest(meeting)
     if existing and existing.removed_at:

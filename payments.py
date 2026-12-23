@@ -160,7 +160,7 @@ def start_checkout(user, title):
         "id": pay.merchant_reference,
         "currency": "UGX",
         "amount": amount,
-        "description": "Liwec live lesson (recording included)"[:100],
+        "description": "LIVA live lesson (recording included)"[:100],
         "callback_url": _public_url("lessons.pay_return"),
         "notification_id": _ipn_id(_public_url("lessons.pay_ipn")),
         "billing_address": {
@@ -269,7 +269,7 @@ def send_activation_email(pay):
         "Student link (send this to your students): %s\n\n"
         "Start the lesson from your lessons page: %s\n"
         "The code works until %s UTC. The lesson is recorded automatically, and the recording is kept for %d days.\n\n"
-        "Liwec"
+        "LIVA"
     ) % (name, pay.title, pay.activation_code, link, lessons_url,
          pay.code_expires_at.strftime("%d %b %Y %H:%M"), cfg["LESSON_RETENTION_DAYS"])
     app = current_app._get_current_object()
@@ -277,7 +277,7 @@ def send_activation_email(pay):
     def _send():
         try:
             msg = EmailMessage()
-            msg["Subject"] = "Your Liwec lesson is ready"
+            msg["Subject"] = "Your LIVA lesson is ready"
             msg["From"] = app.config["MAIL_FROM"]
             msg["To"] = to
             msg.set_content(body)

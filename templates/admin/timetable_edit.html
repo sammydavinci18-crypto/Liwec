@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Edit lesson · Admin · Light-Way{% endblock %}
+{% block page_class %}auth-page{% endblock %}
+{% block content %}
+<div class="auth-card auth-card-wide">
+  <span class="auth-eyebrow">Admin</span>
+  <h1>Edit weekly lesson</h1>
+  <p class="sub">Changes apply to every week from the next lesson on. The student link stays the same.</p>
+  <form method="POST">
+    <div class="field"><label for="day">Day</label>
+      <select id="day" name="day">{% for d in day_names %}<option value="{{ loop.index0 }}" {{ 'selected' if loop.index0 == day }}>{{ d }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="start_time">Start time <span class="sub">(East Africa Time)</span></label>
+      <input type="time" id="start_time" name="start_time" required value="{{ start_time }}"></div>
+    <div class="field"><label for="duration_minutes">Length (minutes)</label>
+      <input type="number" id="duration_minutes" name="duration_minutes" min="55" max="480" value="{{ lesson.length_minutes() }}"></div>
+    <div class="field"><label for="subject">Subject</label>
+      <input type="text" id="subject" name="subject" maxlength="120" required value="{{ lesson.subject or '' }}"></div>
+    <div class="field"><label for="class_id">Timetable</label>
+      <select id="class_id" name="class_id"><option value="">No timetable</option>{% for c in classes %}<option value="{{ c.id }}" {{ 'selected' if c.id == lesson.class_id }}>{{ c.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="teacher_id">Teacher</label>
+      <select id="teacher_id" name="teacher_id" required>{% for t in teachers %}<option value="{{ t.id }}" {{ 'selected' if t.id == lesson.host_id }}>{{ t.name }}</option>{% endfor %}</select></div>
+    <button type="submit" class="btn btn-primary btn-block">Save changes</button>
+  </form>
+  <p class="auth-switch"><a href="{{ url_for('admin.timetable') }}">&larr; Timetable</a></p>
+</div>
+{% endblock %}

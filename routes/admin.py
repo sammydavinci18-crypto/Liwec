@@ -1,3 +1,4 @@
+import re
 import secrets
 from datetime import datetime, timedelta
 
@@ -82,10 +83,16 @@ def _conflict_message(found):
 @login_required
 @admin_required
 def meetings():
-    active = Meeting.query.filter(Meeting.status.in_(["scheduled", "live"])).all()
+    lesson = db.or_(Meeting.class_id.isnot(None),
+                    db.and_(Meeting.meeting_type == "class", Meeting.series_id.isnot(None)))
+    not_lesson = db.and_(Meeting.class_id.is_(None),
+                         db.or_(Meeting.meeting_type != "class", Meeting.series_id.is_(None)))
+    active = Meeting.query.filter(db.or_(Meeting.status == "live",
+                                         db.and_(Meeting.status == "scheduled", not_lesson))).all()
     active.sort(key=lambda m: m.scheduled_time or m.created_at)
     past = (
-        Meeting.query.filter(Meeting.status.in_(["ended", "cancelled"]))
+        Meeting.query.filter(db.or_(Meeting.status == "ended",
+                                    db.and_(Meeting.status == "cancelled", db.not_(lesson))))
         .order_by(Meeting.created_at.desc()).limit(30).all()
     )
     return render_template("admin/meetings.html", active=active, past=past)
@@ -567,30 +574,405 @@ def set_student_class(user_id):
 # ---------------------------------------------------------------------------
 
 MAX_REPEAT_WEEKS = 40
+# The timetable is written in school time (East Africa Time, no daylight saving).
+# Lessons are stored in UTC like every other session.
+SCHOOL_OFFSET = timedelta(hours=3)
+DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
 @admin_bp.route("/admin/timetable")
 @login_required
 @admin_required
 def timetable():
+    timetables = active_classes()
     class_id = request.args.get("class_id", type=int)
-    teacher_id = request.args.get("teacher_id", type=int)
-    q = Meeting.query.filter(Meeting.class_id.isnot(None))
-    if class_id:
-        q = q.filter(Meeting.class_id == class_id)
-    if teacher_id:
-        q = q.filter(Meeting.host_id == teacher_id)
-    upcoming = q.filter(Meeting.status.in_(["scheduled", "live"])).all()
-    upcoming.sort(key=lambda m: m.scheduled_time or m.created_at)
-    past = (
-        q.filter(Meeting.status.in_(["ended", "cancelled"]))
-        .order_by(Meeting.scheduled_time.desc()).limit(30).all()
-    )
+    has_other = Meeting.query.filter(Meeting.class_id.is_(None), Meeting.meeting_type == "class",
+                                     Meeting.status.in_(["scheduled", "live"])).first() is not None
+    current = next((c for c in timetables if c.id == class_id), None)
+    if current is None and not (class_id == 0 and has_other):
+        current = timetables[0] if timetables else None
+    if current:
+        class_id = current.id
+        q = Meeting.query.filter(Meeting.class_id == current.id)
+    else:
+        class_id = 0
+        q = Meeting.query.filter(Meeting.class_id.is_(None), Meeting.meeting_type == "class")
+    upcoming = q.filter(Meeting.status.in_(["scheduled", "live"]),
+                        Meeting.scheduled_time.isnot(None)).all()
+    # Leave out lessons whose time has passed without being started.
+    upcoming = [m for m in upcoming if m.status == "live" or m.ends_at() > datetime.utcnow()]
+    upcoming.sort(key=lambda m: m.scheduled_time)
+    # One entry per weekly slot, pointing at its next lesson.
+    slots = {}
+    for m in upcoming:
+        local = m.scheduled_time + SCHOOL_OFFSET
+        key = (local.weekday(), local.strftime("%H:%M"), m.class_id, m.host_id, m.subject)
+        slot = slots.setdefault(key, {"day": key[0], "time": key[1], "lesson": m, "live": None})
+        if m.status == "live":
+            slot["live"] = m
+        elif slot["lesson"].status == "live":
+            slot["lesson"] = m
+    days = [(name, sorted((s for s in slots.values() if s["day"] == i), key=lambda s: s["time"]))
+            for i, name in enumerate(DAY_NAMES)]
     return render_template(
-        "admin/timetable.html", upcoming=upcoming, past=past,
-        classes=SchoolClass.query.order_by(SchoolClass.sort_order, SchoolClass.name).all(),
-        teachers=_approved_teachers(), class_id=class_id, teacher_id=teacher_id,
+        "admin/timetable.html", days=days, total=len(slots),
+        timetables=timetables, current=current, class_id=class_id, has_other=has_other,
+        summary=_period_summary(current), teachers=_approved_teachers(),
+        default_start=(datetime.utcnow() + SCHOOL_OFFSET).date(),
     )
+
+
+@admin_bp.route("/admin/timetable/teacher/<int:user_id>/colour", methods=["POST"])
+@login_required
+@admin_required
+def teacher_colour(user_id):
+    """Set or clear the colour a teacher's lessons show in on the class timetables."""
+    profile = TeacherProfile.query.filter_by(user_id=user_id).first_or_404()
+    colour = request.form.get("colour", "").strip().lower()
+    if request.form.get("clear"):
+        profile.colour = None
+    elif re.fullmatch(r"#[0-9a-f]{6}", colour):
+        profile.colour = colour
+    else:
+        flash("Pick a colour from the colour box.", "error")
+    db.session.commit()
+    return redirect(url_for("admin.timetable", class_id=request.form.get("class_id", type=int)))
+
+
+@admin_bp.route("/admin/timetable/<int:meeting_id>/edit", methods=["GET", "POST"])
+@login_required
+@admin_required
+def timetable_edit(meeting_id):
+    """Change a weekly lesson: this one and every later one. Student links stay the same."""
+    lesson = Meeting.query.get_or_404(meeting_id)
+    if lesson.status != "scheduled" or not lesson.scheduled_time:
+        flash("Only a lesson that hasn't started can be edited.", "error")
+        return redirect(url_for("admin.timetable"))
+    old = lesson.scheduled_time + SCHOOL_OFFSET
+
+    def render():
+        return render_template(
+            "admin/timetable_edit.html", lesson=lesson, day_names=DAY_NAMES,
+            day=old.weekday(), start_time=old.strftime("%H:%M"),
+            classes=active_classes(), teachers=_approved_teachers(),
+        )
+
+    if request.method == "GET":
+        return render()
+
+    form = request.form
+    cls = SchoolClass.query.get(form.get("class_id", type=int) or 0)
+    teacher = User.query.get(form.get("teacher_id", type=int) or 0)
+    subject = form.get("subject", "").strip()[:120]
+    day = form.get("day", type=int)
+    minutes = _parse_minutes(form.get("duration_minutes"))
+    try:
+        clock = datetime.strptime(form.get("start_time", ""), "%H:%M").time()
+    except ValueError:
+        clock = None
+    if not teacher or teacher.is_banned or not teacher.is_approved_teacher:
+        flash("Pick an approved teacher.", "error")
+    elif minutes is None or minutes < MIN_LESSON_MINUTES:
+        flash(_SHORT_LESSON, "error")
+    elif not subject or clock is None or day not in range(7):
+        flash("Fill in the subject, day and start time.", "error")
+    else:
+        lessons = [lesson]
+        if lesson.series_id:
+            lessons = Meeting.query.filter(
+                Meeting.series_id == lesson.series_id, Meeting.status == "scheduled",
+                Meeting.scheduled_time >= lesson.scheduled_time,
+            ).order_by(Meeting.scheduled_time).all()
+        shift = timedelta()
+        if (day, clock) != (old.weekday(), old.time().replace(second=0, microsecond=0)):
+            new = datetime.combine(old.date() + timedelta(days=day - old.weekday()), clock)
+            if new <= datetime.utcnow() + SCHOOL_OFFSET:
+                new += timedelta(weeks=1)
+            shift = new - old
+        class_id = cls.id if cls else None
+        # Set these lessons aside so they don't clash with themselves.
+        for m in lessons:
+            m.status = "cancelled"
+        found = None
+        for m in lessons:
+            found = find_conflict(m.scheduled_time + shift, minutes, host_id=teacher.id, class_id=class_id)
+            if found:
+                break
+        if found:
+            message = _conflict_message(found)
+            db.session.rollback()
+            flash(message + " Nothing was changed.", "error")
+            return redirect(url_for("admin.timetable_edit", meeting_id=meeting_id,
+                                    back=request.args.get("back")))
+        for m in lessons:
+            m.status = "scheduled"
+            m.scheduled_time += shift
+            m.host_id, m.class_id = teacher.id, class_id
+            m.subject, m.duration_minutes = subject, minutes
+            m.title = f"{subject} · {cls.name if cls else teacher.name}"
+        db.session.flush()
+        for m in lessons:
+            db.session.expire(m)
+            sync_lesson_roster(m)
+        _fit_to_period(cls)
+        db.session.commit()
+        flash("Timetable updated. The student link stays the same.", "success")
+        return _after_change(class_id, teacher.id)
+    return render()
+
+
+@admin_bp.route("/admin/timetable/<int:meeting_id>/delete", methods=["POST"])
+@login_required
+@admin_required
+def timetable_delete(meeting_id):
+    """Take a weekly lesson off the timetable (every week not yet started)."""
+    lesson = Meeting.query.get_or_404(meeting_id)
+    lessons = [lesson]
+    if lesson.series_id:
+        lessons = Meeting.query.filter(Meeting.series_id == lesson.series_id).all()
+    removed = [m for m in lessons if m.status == "scheduled"]
+    for m in removed:
+        m.status = "cancelled"
+    db.session.commit()
+    flash("Lesson removed from the timetable." if removed else "Nothing to remove.", "info")
+    return _after_change(lesson.class_id, lesson.host_id)
+
+
+def _period_bounds(cls):
+    """(start, end) of a timetable's period as stored (UTC) times."""
+    midnight = datetime.min.time()
+    return (datetime.combine(cls.starts_on, midnight) - SCHOOL_OFFSET,
+            datetime.combine(cls.ends_on(), midnight) - SCHOOL_OFFSET)
+
+
+def _fit_to_period(cls):
+    """Make each weekly lesson on this timetable stop when its period ends."""
+    if not cls or not cls.ends_on():
+        return
+    end = _period_bounds(cls)[1]
+    now = datetime.utcnow()
+    by_series = {}
+    for m in Meeting.query.filter_by(class_id=cls.id).order_by(Meeting.scheduled_time).all():
+        if m.series_id and m.scheduled_time:
+            by_series.setdefault(m.series_id, []).append(m)
+    added = []
+    for series_id, lessons in by_series.items():
+        coming = [m for m in lessons if m.status == "scheduled" and m.scheduled_time > now]
+        if not coming:
+            continue
+        last = coming[-1]
+        for m in coming:
+            if m.scheduled_time >= end:
+                m.status = "cancelled"
+        later = {m.scheduled_time: m for m in lessons if m.scheduled_time > last.scheduled_time}
+        t = last.scheduled_time + timedelta(weeks=1)
+        while t < end:
+            if t in later:
+                if later[t].status == "cancelled":
+                    later[t].status = "scheduled"
+            else:
+                m = Meeting(title=last.title, host_id=last.host_id, scheduled_time=t, meeting_type="class",
+                            description=last.description, status="scheduled", class_id=cls.id,
+                            subject=last.subject, duration_minutes=last.duration_minutes, series_id=series_id)
+                db.session.add(m)
+                added.append(m)
+            t += timedelta(weeks=1)
+    db.session.flush()
+    for m in added:
+        sync_lesson_roster(m)
+
+
+def _period_summary(cls):
+    if not cls or not cls.ends_on():
+        return None
+    start, end = _period_bounds(cls)
+    now = datetime.utcnow()
+    rows = Meeting.query.filter(Meeting.class_id == cls.id, Meeting.scheduled_time >= start,
+                                Meeting.scheduled_time < end, Meeting.status != "cancelled").all()
+    held = sum(m.status == "ended" for m in rows)
+    coming = sum(m.status == "live" or (m.status == "scheduled" and m.ends_at() > now) for m in rows)
+    return {"total": len(rows), "held": held, "coming": coming, "missed": len(rows) - held - coming,
+            "last_day": cls.ends_on() - timedelta(days=1)}
+
+
+@admin_bp.route("/admin/timetable/<int:class_id>/period", methods=["POST"])
+@login_required
+@admin_required
+def timetable_period(class_id):
+    cls = SchoolClass.query.get_or_404(class_id)
+    months = request.form.get("months", type=int)
+    try:
+        starts_on = datetime.strptime(request.form.get("starts_on", ""), "%Y-%m-%d").date()
+    except ValueError:
+        starts_on = None
+    if not cls.has_period() or starts_on is None or not months or not 1 <= months <= 24:
+        flash("Enter a start date and between 1 and 24 months.", "error")
+    else:
+        cls.months, cls.starts_on = months, starts_on
+        _fit_to_period(cls)
+        db.session.commit()
+        flash(f"{cls.name} now runs for {months} month(s).", "success")
+    return redirect(url_for("admin.timetable", class_id=cls.id))
+
+
+MIN_LESSON_MINUTES = 55
+_SHORT_LESSON = f"A lesson must be at least {MIN_LESSON_MINUTES} minutes."
+
+
+@admin_bp.route("/admin/timetable/teacher", methods=["GET", "POST"])
+@login_required
+@admin_required
+def timetable_teacher():
+    """One teacher's week across every timetable, and several lessons added at once."""
+    teachers = _approved_teachers()
+    teacher_id = request.values.get("teacher_id", type=int)
+    teacher = next((t for t in teachers if t.id == teacher_id), None)
+    fields = ("class_id", "day", "start_time", "subject", "minutes")
+    entered = [dict(zip(fields, row)) for row in zip(*(request.form.getlist(f) for f in fields))]
+
+    def render():
+        cells, times = {}, set()
+        if teacher:
+            now = datetime.utcnow()
+            rows = Meeting.query.filter(
+                Meeting.host_id == teacher.id, Meeting.status.in_(["scheduled", "live"]),
+                Meeting.scheduled_time.isnot(None),
+                db.or_(Meeting.class_id.isnot(None), Meeting.meeting_type == "class"),
+            ).order_by(Meeting.scheduled_time).all()
+            seen = set()
+            for m in rows:
+                if m.status != "live" and m.ends_at() <= now:
+                    continue
+                local = m.scheduled_time + SCHOOL_OFFSET
+                key = (local.strftime("%H:%M"), local.weekday(), m.class_id, m.subject)
+                if key not in seen:
+                    seen.add(key)
+                    times.add(key[0])
+                    cells.setdefault(key[:2], []).append(m)
+        return render_template(
+            "admin/timetable_teacher.html", teachers=teachers, teacher=teacher,
+            classes=active_classes(), day_names=DAY_NAMES, cells=cells, times=sorted(times),
+            entered=entered, min_minutes=MIN_LESSON_MINUTES,
+        )
+
+    if request.method == "GET" or not teacher:
+        return render()
+
+    wanted = []
+    for number, row in enumerate(entered, 1):
+        if not row["class_id"] and not row["start_time"] and not row["subject"].strip():
+            continue  # an empty row
+        cls = next((c for c in active_classes() if str(c.id) == row["class_id"]), None)
+        subject = row["subject"].strip()[:120]
+        minutes = _parse_minutes(row["minutes"])
+        try:
+            clock = datetime.strptime(row["start_time"], "%H:%M").time()
+            day = int(row["day"])
+        except ValueError:
+            clock = day = None
+        if not cls or not subject or clock is None or day not in range(7):
+            flash(f"Row {number}: choose the timetable, day, start time and subject.", "error")
+            return render()
+        if minutes is None or minutes < MIN_LESSON_MINUTES:
+            flash(f"Row {number}: {_SHORT_LESSON}", "error")
+            return render()
+        wanted.append((number, cls, day, clock, subject, minutes))
+    if not wanted:
+        flash("Fill in at least one row.", "error")
+        return render()
+
+    now = datetime.utcnow() + SCHOOL_OFFSET
+    created = []
+    for number, cls, day, clock, subject, minutes in wanted:
+        first = datetime.combine(now.date() + timedelta(days=(day - now.weekday()) % 7), clock)
+        if first <= now:
+            first += timedelta(weeks=1)
+        times = [first + timedelta(weeks=i) - SCHOOL_OFFSET for i in range(MAX_REPEAT_WEEKS)]
+        if cls.ends_on():
+            times = [t for t in times if t < _period_bounds(cls)[1]]
+        problem = None if times else f"the {cls.name} period is over."
+        for t in times:
+            # Earlier rows are already flushed, so rows are checked against each other too.
+            found = find_conflict(t, minutes, host_id=teacher.id, class_id=cls.id)
+            if found:
+                problem = _conflict_message(found)
+                break
+        if problem:
+            db.session.rollback()
+            flash(f"Row {number} ({DAY_NAMES[day]} {clock:%H:%M}): {problem} Nothing was saved.", "error")
+            return render()
+        series_id = secrets.token_hex(6)
+        for t in times:
+            m = Meeting(title=f"{subject} · {cls.name}", host_id=teacher.id, scheduled_time=t,
+                        meeting_type="class", status="scheduled", class_id=cls.id, subject=subject,
+                        duration_minutes=minutes, series_id=series_id)
+            db.session.add(m)
+            created.append(m)
+        db.session.flush()
+    for m in created:
+        sync_lesson_roster(m)
+    db.session.commit()
+    flash(f"Saved {len(wanted)} weekly lesson(s) for {teacher.name}.", "success")
+    return redirect(url_for("admin.timetable_teacher", teacher_id=teacher.id))
+
+
+def _after_change(class_id, teacher_id):
+    """Go back to whichever timetable the admin came from."""
+    if request.args.get("back") == "teacher":
+        return redirect(url_for("admin.timetable_teacher", teacher_id=teacher_id))
+    return redirect(url_for("admin.timetable", class_id=class_id or 0))
+
+
+@admin_bp.route("/admin/timetable/create", methods=["POST"])
+@login_required
+@admin_required
+def timetable_create():
+    """A named timetable, e.g. Year 8 or Bridging (stored as a class)."""
+    name = request.form.get("name", "").strip()[:60]
+    if not name:
+        flash("Give the timetable a name, e.g. Year 8.", "error")
+        return redirect(url_for("admin.timetable"))
+    cls = SchoolClass.query.filter(func.lower(SchoolClass.name) == name.lower()).first()
+    if cls:
+        cls.is_active = True
+    else:
+        last = db.session.query(func.max(SchoolClass.sort_order)).scalar()
+        cls = SchoolClass(name=name, sort_order=(last or 0) + 1)
+        db.session.add(cls)
+    db.session.commit()
+    flash(f"{cls.name} timetable is ready.", "success")
+    return redirect(url_for("admin.timetable", class_id=cls.id))
+
+
+@admin_bp.route("/admin/timetable/<int:class_id>/rename", methods=["POST"])
+@login_required
+@admin_required
+def timetable_rename(class_id):
+    cls = SchoolClass.query.get_or_404(class_id)
+    name = request.form.get("name", "").strip()[:60]
+    if not name or _class_name_taken(name, ignore_id=cls.id):
+        flash("Enter a name that no other timetable uses.", "error")
+    else:
+        cls.name = name
+        for m in Meeting.query.filter_by(class_id=cls.id, status="scheduled").all():
+            m.title = f"{m.subject} · {name}"
+        db.session.commit()
+        flash("Timetable renamed.", "success")
+    return redirect(url_for("admin.timetable", class_id=cls.id))
+
+
+@admin_bp.route("/admin/timetable/<int:class_id>/remove", methods=["POST"])
+@login_required
+@admin_required
+def timetable_remove(class_id):
+    """Hide a timetable and cancel its coming lessons. Past records are kept."""
+    cls = SchoolClass.query.get_or_404(class_id)
+    cls.is_active = False
+    for m in Meeting.query.filter_by(class_id=cls.id, status="scheduled").all():
+        m.status = "cancelled"
+    db.session.commit()
+    flash(f"{cls.name} timetable deleted.", "info")
+    return redirect(url_for("admin.timetable"))
 
 
 @admin_bp.route("/admin/timetable/new", methods=["GET", "POST"])
@@ -600,7 +982,7 @@ def timetable_new():
     def render(form):
         return render_template(
             "admin/timetable_new.html", form=form, classes=active_classes(),
-            teachers=_approved_teachers(), max_weeks=MAX_REPEAT_WEEKS,
+            teachers=_approved_teachers(), day_names=DAY_NAMES,
             default_minutes=DEFAULT_SESSION_MINUTES,
         )
 
@@ -611,9 +993,12 @@ def timetable_new():
     cls = SchoolClass.query.get(form.get("class_id", type=int) or 0)
     teacher = User.query.get(form.get("teacher_id", type=int) or 0)
     subject = form.get("subject", "").strip()[:120]
-    start = _parse_local_datetime(form.get("scheduled_time"))
+    try:
+        clock = datetime.strptime(form.get("start_time", ""), "%H:%M").time()
+    except ValueError:
+        clock = None
+    picked = sorted({int(d) for d in form.getlist("days") if d in list("0123456")})
     minutes = _parse_minutes(form.get("duration_minutes"))
-    weeks = form.get("repeat_weeks", default=1, type=int) or 1
 
     if form.get("class_id") and (not cls or not cls.is_active):
         flash("Pick a class.", "error")
@@ -621,18 +1006,27 @@ def timetable_new():
         flash("Pick an approved teacher.", "error")
     elif not subject:
         flash("Enter the subject being taught.", "error")
-    elif start is None:
-        flash("Enter a valid date and time.", "error")
-    elif start < datetime.utcnow() - timedelta(minutes=5):
-        flash("That time is in the past. Pick a time in the future.", "error")
-    elif minutes is None:
-        flash(_LENGTH_ERROR, "error")
-    elif not 1 <= weeks <= MAX_REPEAT_WEEKS:
-        flash(f"Repeat for between 1 and {MAX_REPEAT_WEEKS} weeks.", "error")
+    elif not picked:
+        flash("Tick at least one day of the week.", "error")
+    elif clock is None:
+        flash("Enter the start time.", "error")
+    elif minutes is None or minutes < MIN_LESSON_MINUTES:
+        flash(_SHORT_LESSON, "error")
     else:
-        first = datetime.fromisoformat(form.get("scheduled_time")).weekday()
-        offsets = sorted({(int(d) - first) % 7 for d in form.getlist("days") if d in "0123456" and d}) or [0]
-        times = [start + timedelta(weeks=i, days=d) for i in range(weeks) for d in offsets]
+        now = datetime.utcnow() + SCHOOL_OFFSET
+        slot_times = []  # one list of weekly lessons per ticked day
+        for day in picked:
+            first = datetime.combine(now.date() + timedelta(days=(day - now.weekday()) % 7), clock)
+            if first <= now:
+                first += timedelta(weeks=1)
+            slot_times.append([first + timedelta(weeks=i) - SCHOOL_OFFSET for i in range(MAX_REPEAT_WEEKS)])
+        if cls and cls.ends_on():
+            end = _period_bounds(cls)[1]
+            slot_times = [[t for t in slot if t < end] for slot in slot_times]
+        times = [t for slot in slot_times for t in slot]
+        if not times:
+            flash("This timetable's period is over. Change its start date or months first.", "error")
+            return render(form)
         class_id = cls.id if cls else None
         for t in times:
             found = find_conflict(t, minutes, host_id=teacher.id, class_id=class_id)
@@ -642,9 +1036,13 @@ def timetable_new():
 
         title = form.get("title", "").strip()[:200] or f"{subject} · {cls.name if cls else teacher.name}"
         description = form.get("description", "").strip() or None
-        series_id = secrets.token_hex(6) if len(times) > 1 else None
+        # Each day is its own series, so one day can be removed without the others.
+        series = []
+        for slot in slot_times:
+            sid = secrets.token_hex(6)
+            series += [(sid, t) for t in slot]
         created = []
-        for t in times:
+        for series_id, t in series:
             m = Meeting(
                 title=title, host_id=teacher.id, scheduled_time=t, meeting_type="class",
                 description=description, status="scheduled", class_id=class_id,
@@ -658,11 +1056,11 @@ def timetable_new():
         db.session.commit()
 
         roster = class_roster(teacher.id, class_id) if cls else []
-        flash(f"Added {len(created)} lesson(s): {cls.name if cls else 'No class'} · {subject} with {teacher.name}. "
+        flash(f"Added to the timetable every {', '.join(DAY_NAMES[d] for d in picked)} at {clock:%H:%M}: {cls.name if cls else 'No class'} · {subject} with {teacher.name}. "
               f"{teacher.name} starts each lesson from My lessons and shares its student link.", "success")
         if roster:
             flash(f"{len(roster)} student account(s) placed with {teacher.name} are also on the guest list.", "info")
-        return redirect(url_for("admin.timetable", class_id=class_id))
+        return redirect(url_for("admin.timetable", class_id=class_id or 0))
     return render(form)
 
 

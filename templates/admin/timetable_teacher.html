@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Teacher timetable · Admin · Light-Way{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/timetable.css', v='20261226') }}">{% endblock %}
+{% block content %}
+<div class="tt-page">
+<div class="dash-head">
+  <div><span class="eyebrow eyebrow-dark">Admin</span>
+    <h1>{{ teacher.name ~ '’s week' if teacher else 'Teacher timetables' }}</h1>
+    <p>One teacher across every timetable. Times are East Africa Time.</p></div>
+  <div class="dash-actions"><a class="btn btn-ghost" href="{{ url_for('admin.timetable') }}">&larr; Timetables</a></div>
+</div>
+<form method="GET" class="filter-bar">
+  <label>Teacher <select name="teacher_id" onchange="this.form.submit()"><option value="">— Choose —</option>
+    {% for t in teachers %}<option value="{{ t.id }}" {{ 'selected' if teacher and t.id == teacher.id }}>{{ t.name }}</option>{% endfor %}</select></label>
+  <noscript><button type="submit" class="btn btn-ghost btn-sm">Open</button></noscript>
+</form>
+
+{% if teacher %}
+{% if times %}
+{% set last = [4] %}{% for key in cells %}{% if key[1] > last[-1] %}{% set _ = last.append(key[1]) %}{% endif %}{% endfor %}
+{% set shown = day_names[:(last|max) + 1] %}
+<div class="tt-wrap"><table class="tt-grid">
+  <thead><tr><th>Time</th>{% for d in shown %}<th>{{ d }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for time in times %}<tr><th>{{ time }}</th>
+    {% for d in shown %}<td>
+      {% for m in cells.get((time, loop.index0), []) %}
+        <div class="tt-cell"><strong>{{ m.school_class.name if m.school_class else 'No timetable' }}</strong>
+        <span>{{ m.subject }} · {{ m.length_minutes() }} min</span>
+        {% if m.status == 'scheduled' %}<div class="tt-actions">
+        <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.timetable_edit', meeting_id=m.id, back='teacher') }}">Edit</a>
+        <form method="POST" action="{{ url_for('admin.timetable_delete', meeting_id=m.id, back='teacher') }}"
+              data-confirm="This removes the lesson from every coming week." data-confirm-title="Delete this lesson?"
+              data-confirm-action="Delete" data-confirm-tone="danger"><button type="submit" class="btn btn-ghost btn-sm tt-delete">Delete</button></form></div>
+        {% endif %}</div>
+      {% endfor %}
+    </td>{% endfor %}
+  </tr>{% endfor %}
+  </tbody>
+</table></div>
+{% else %}<div class="empty-state">No lessons for this teacher yet.</div>{% endif %}
+
+<h3 class="section-heading">Add lessons for {{ teacher.name }}</h3>
+<form method="POST">
+  <input type="hidden" name="teacher_id" value="{{ teacher.id }}">
+  <div id="rows">
+  {% for row in (entered or [{}, {}, {}]) %}
+    <div class="filter-bar tt-row">
+      <label>Timetable <select name="class_id"><option value="">—</option>{% for c in classes %}<option value="{{ c.id }}" {{ 'selected' if row.get('class_id') == c.id|string }}>{{ c.name }}</option>{% endfor %}</select></label>
+      <label>Day <select name="day">{% for d in day_names %}<option value="{{ loop.index0 }}" {{ 'selected' if row.get('day') == loop.index0|string }}>{{ d }}</option>{% endfor %}</select></label>
+      <label>Starts <input type="time" name="start_time" value="{{ row.get('start_time', '') }}"></label>
+      <label>Subject <input type="text" name="subject" maxlength="120" value="{{ row.get('subject', '') }}"></label>
+      <label>Minutes <input type="number" name="minutes" min="{{ min_minutes }}" max="480" value="{{ row.get('minutes') or min_minutes }}"></label>
+    </div>
+  {% endfor %}
+  </div>
+  <button type="button" class="btn btn-ghost btn-sm" id="add-row">+ Another row</button>
+  <button type="submit" class="btn btn-primary">Save lessons</button>
+</form>
+{% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  var add = document.getElementById("add-row");
+  if (!add) return;
+  add.addEventListener("click", function () {
+    var rows = document.getElementById("rows"), copy = rows.lastElementChild.cloneNode(true);
+    copy.querySelector("[name=start_time]").value = "";
+    rows.appendChild(copy);
+  });
+})();
+</script>
+{% endblock %}

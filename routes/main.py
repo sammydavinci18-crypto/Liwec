@@ -35,6 +35,20 @@ def dashboard():
             .all()
         )
         teacher_led.sort(key=lambda m: m.scheduled_time or m.created_at)
+        # Only the next lesson of each weekly series, and none that have passed.
+        current, seen = [], set()
+        for m in teacher_led:
+            if m.status != "live":
+                if m.scheduled_time and m.ends_at() <= datetime.utcnow():
+                    continue
+                if m.series_id:
+                    if m.series_id in seen:
+                        continue
+                    seen.add(m.series_id)
+            current.append(m)
+        # Timetable lessons show here only while they are being carried out.
+        teacher_led = [m for m in current if m.status == "live" or not (
+            m.class_id or (m.meeting_type == "class" and m.series_id))]
         pending_count = MeetingRequest.query.filter_by(status="pending").count()
         return render_template("dashboard.html", upcoming=upcoming, pending_count=pending_count,
                                teacher_led=teacher_led[:12], teacher_led_total=len(teacher_led),

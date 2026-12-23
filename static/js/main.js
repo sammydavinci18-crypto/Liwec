@@ -174,7 +174,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   btnMic.addEventListener("click", () => {
     if (!window.localStream) return;
-    micOn = !micOn;
+    // Read the real microphone state: the teacher's "Mute all" changes it without
+    // going through this button, so a remembered value can be out of date.
+    const mic = window.localStream.getAudioTracks()[0];
+    micOn = mic ? !mic.enabled : !micOn;
     window.localStream.getAudioTracks().forEach((t) => (t.enabled = micOn));
     btnMic.classList.toggle("active-off", !micOn);
     btnMic.querySelector(".icon").innerHTML = window.ICONS[micOn ? "mic" : "micOff"];

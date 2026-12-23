@@ -1,4 +1,5 @@
 import secrets
+from calendar import monthrange
 from datetime import datetime, timedelta
 
 from flask_login import UserMixin
@@ -115,6 +116,22 @@ class SchoolClass(db.Model):
     sort_order = db.Column(db.Integer, default=0, nullable=False)
     is_active = db.Column(db.Boolean, default=True, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # Transition and Bridging timetables run for a set number of months.
+    months = db.Column(db.Integer, nullable=True)
+    starts_on = db.Column(db.Date, nullable=True)
+
+    def has_period(self):
+        name = self.name.lower()
+        return "transition" in name or "bridg" in name
+
+    def ends_on(self):
+        """The first day after the period, or None if no period is set."""
+        if not (self.has_period() and self.months and self.starts_on):
+            return None
+        total = self.starts_on.month - 1 + self.months
+        year, month = self.starts_on.year + total // 12, total % 12 + 1
+        return self.starts_on.replace(year=year, month=month,
+                                      day=min(self.starts_on.day, monthrange(year, month)[1]))
 
 
 class Meeting(db.Model):
@@ -501,6 +518,9 @@ class TeacherProfile(db.Model):
     # through the exact same document-verification queue as official ones;
     # this flag is about employment status, not trust level.
     teacher_type = db.Column(db.String(20), default="independent", nullable=False)
+
+    # "#rrggbb", picked by the admin so this teacher stands out on timetables.
+    colour = db.Column(db.String(7))
 
     # "pending" | "approved" | "rejected" — same review flow as teachers.
     status = db.Column(db.String(20), default="pending", nullable=False)

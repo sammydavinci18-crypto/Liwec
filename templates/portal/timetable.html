@@ -6,7 +6,7 @@
   <div>
     <span class="eyebrow eyebrow-dark">Timetable &amp; calendar</span>
     <h1>What's coming up</h1>
-    <p>Your live sessions, and key dates in the school calendar. Times are shown in UTC.</p>
+    <p>Your live sessions, and key dates in the school calendar. Times are East Africa Time.</p>
   </div>
 </div>
 
@@ -14,15 +14,15 @@
   <div>
     <div class="section-label">Live sessions</div>
     {% if days %}
-      {% for day, items in days.items() %}
+      {% for (date, label), items in days.items() %}
       <div class="tt-day">
-        <div class="tt-date"><strong>{{ day.strftime('%d') }}</strong><span>{{ day.strftime('%a %b') }}</span></div>
+        <div class="tt-date"><strong>{{ label }}</strong></div>
         <div class="tt-items">
           {% for m, child in items %}
           <div class="tt-item">
             <div>
               <strong>{{ m.title }}</strong>
-              <span class="appt-time">{{ m.scheduled_time.strftime('%H:%M') + ' UTC' if m.scheduled_time else '' }} · {{ m.type_label() }}{% if m.school_class %} · {{ m.school_class.name }}{% endif %}{% if m.subject %} · {{ m.subject }}{% endif %}{% if m.host_id != current_user.id %} · with {{ m.host.name }}{% endif %}{% if child %} · for {{ child.name }}{% endif %}</span>
+              <span class="appt-time">{{ eat(m.scheduled_time) }} · {{ m.type_label() }}{% if m.school_class %} · {{ m.school_class.name }}{% endif %}{% if m.subject %} · {{ m.subject }}{% endif %}{% if m.host_id != current_user.id %} · with {{ m.host.name }}{% endif %}{% if child %} · for {{ child.name }}{% endif %}</span>
             </div>
             {% if not child %}
             <a class="btn btn-ghost btn-sm" href="{{ url_for('meetings.room', room_code=m.room_code) }}">{{ 'Start session' if m.host_id == current_user.id else 'Waiting room' }}</a>

@@ -1,4 +1,4 @@
-# Light-Way International Virtual Academy — platform (Liwec)
+# Light-Way International Virtual Academy — platform (LIVA)
 
 *Elite Cambridge Pathways From Home · Lighting Paths. Empowering Futures.*
 

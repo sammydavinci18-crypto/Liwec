@@ -6,14 +6,14 @@
 <div class="auth-card auth-card-wide">
   <span class="auth-eyebrow">Admin</span>
   <h1>Add a lesson to the timetable</h1>
-  <p class="sub">The lesson is for one class and one teacher. Its guest list is the students of that class who are placed with that teacher. The teacher hosts; you don't need to be there.</p>
+  <p class="sub">Pick the timetable and teacher. Students join with the lesson's link. The teacher hosts; you don't need to be there.</p>
 
   <form method="POST">
     <div class="field-row field-row-2">
       <div class="field">
-        <label for="class_id">Class</label>
+        <label for="class_id">Timetable</label>
         <select id="class_id" name="class_id">
-          <option value="">No class (link only)</option>
+          <option value="">No timetable</option>
           {% for c in classes %}<option value="{{ c.id }}" {{ 'selected' if form.get('class_id')|string == c.id|string }}>{{ c.name }}</option>{% endfor %}
         </select>
       </div>
@@ -26,8 +26,8 @@
       </div>
     </div>
     <div class="field">
-      <span>Days each week <span class="sub">(same time; none = the start date's day)</span></span>
-      {% for d in ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"] %}<label><input type="checkbox" name="days" value="{{ loop.index0 }}"> {{ d }}</label> {% endfor %}
+      <span>Days of the week</span>
+      {% for d in day_names %}<label><input type="checkbox" name="days" value="{{ loop.index0 }}" {{ 'checked' if form.getlist is defined and loop.index0|string in form.getlist('days') }}> {{ d }}</label> {% endfor %}
     </div>
     <div class="field">
       <label for="subject">Subject</label>
@@ -39,17 +39,13 @@
     </div>
     <div class="field-row field-row-2">
       <div class="field">
-        <label for="scheduled_time">First lesson (your local time)</label>
-        <input type="datetime-local" data-utc id="scheduled_time" name="scheduled_time" required value="{{ form.get('scheduled_time', '') }}">
+        <label for="start_time">Start time <span class="sub">(East Africa Time)</span></label>
+        <input type="time" id="start_time" name="start_time" required value="{{ form.get('start_time', '') }}">
       </div>
       <div class="field">
         <label for="duration_minutes">Length (minutes)</label>
-        <input type="number" id="duration_minutes" name="duration_minutes" min="15" max="480" value="{{ form.get('duration_minutes') or default_minutes }}">
+        <input type="number" id="duration_minutes" name="duration_minutes" min="55" max="480" value="{{ form.get('duration_minutes') or 55 }}">
       </div>
-    </div>
-    <div class="field">
-      <label for="repeat_weeks">Repeat weekly for <span class="sub">(1 = just this one lesson, up to {{ max_weeks }})</span></label>
-      <input type="number" id="repeat_weeks" name="repeat_weeks" min="1" max="{{ max_weeks }}" value="{{ form.get('repeat_weeks') or 1 }}">
     </div>
     <div class="field">
       <label for="description">Notes for the class (optional)</label>

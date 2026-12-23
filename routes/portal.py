@@ -2,6 +2,7 @@
 record (application status, teachers, classes, reports), plus the timetable &
 calendar, announcements, and teachers' progress reports."""
 from collections import OrderedDict
+from datetime import datetime, timedelta
 
 from flask import Blueprint, render_template, redirect, url_for, request, flash, abort
 from flask_login import login_required, current_user
@@ -42,12 +43,20 @@ def timetable():
         entries += [(m, child) for m in upcoming_sessions_for(child.id)]
     entries.sort(key=lambda e: e[0].scheduled_time or e[0].created_at)
 
+    # A weekly timetable, in school time (East Africa Time): class lessons for
+    # the coming week only, so the same lesson isn't listed for months.
+    offset = timedelta(hours=3)
+    week_end = datetime.utcnow() + offset + timedelta(days=7)
     days = OrderedDict()
     for meeting, child in entries:
-        when = meeting.scheduled_time or meeting.created_at
-        days.setdefault(when.date(), []).append((meeting, child))
+        when = (meeting.scheduled_time or meeting.created_at) + offset
+        if meeting.class_id and when >= week_end:
+            continue
+        label = when.strftime("%A") if when < week_end else when.strftime("%a %d %b")
+        days.setdefault((when.date(), label), []).append((meeting, child))
 
-    return render_template("portal/timetable.html", days=days, events=upcoming_events(current_user))
+    return render_template("portal/timetable.html", days=days, events=upcoming_events(current_user),
+                           eat=lambda t: (t + offset).strftime("%H:%M") if t else "")
 
 
 @portal_bp.route("/announcements")

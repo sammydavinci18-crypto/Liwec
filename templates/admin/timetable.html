@@ -2,64 +2,125 @@
 {% from "_guest_link.html" import button as guest_link_button %}
 {% block title %}Timetable · Admin · Light-Way{% endblock %}
 
-{% macro lesson_row(m, past=False) %}
-<div class="appointment-row">
-  <div>
-    <strong>{{ m.title }}</strong>
-    <span class="appt-time">{{ m.scheduled_time|dt }} · {{ m.length_minutes() }} min</span>
-    <span class="appt-time">
-      <span class="class-pill">{{ m.school_class.name }}</span>
-      {{ m.subject or '' }} · Teacher: {{ m.host.name }}
-    </span>
-  </div>
-  <div class="appt-actions">
-    <span class="status-pill status-{{ 'approved' if m.status == 'live' else ('cancelled' if m.status == 'cancelled' else ('completed' if m.status == 'ended' else 'pending')) }}">{{ m.status|capitalize }}</span>
-    {% if not past %}{{ guest_link_button(m) }}{% endif %}
-    {% if m.status == 'live' %}<a class="btn btn-primary btn-sm" href="{{ url_for('meetings.observe', room_code=m.room_code) }}" title="Watch and listen without being seen">Observe</a>{% endif %}
-    <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.meeting_detail', meeting_id=m.id) }}">{{ 'Details' if past else 'Manage' }}</a>
-  </div>
-</div>
-{% endmacro %}
-
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/timetable.css', v='20261226') }}">{% endblock %}
 {% block content %}
+<div class="tt-page">
 <div class="dash-head">
   <div>
     <span class="eyebrow eyebrow-dark">Admin</span>
-    <h1>Class timetable</h1>
-    <p>Prepare lessons for a class and a teacher. They run at the set time without you: the teacher opens the room and shares the lesson's student link. Every lesson is recorded and appears under Recordings.</p>
+    <h1>{{ current.name ~ ' timetable' if current else 'Timetables' }}</h1>
+    <p>Click a timetable to open it. Students join each lesson with its link.</p>
   </div>
   <div class="dash-actions">
-    <a class="btn btn-ghost" href="{{ url_for('admin.classes') }}">Classes</a>
-    <a class="btn btn-ghost" href="{{ url_for('admin.placements') }}">Placements</a>
-    <a class="btn btn-primary" href="{{ url_for('admin.timetable_new', class_id=class_id, teacher_id=teacher_id) }}">+ Add to timetable</a>
+    <a class="btn btn-ghost" href="{{ url_for('admin.timetable_teacher') }}">Teacher timetables</a>
+    {% if current or class_id == 0 and has_other %}<a class="btn btn-primary" href="{{ url_for('admin.timetable_new', class_id=current.id if current else None) }}">+ Add lesson</a>{% endif %}
   </div>
 </div>
 
-<form method="GET" class="filter-bar">
-  <label>Class
-    <select name="class_id" onchange="this.form.submit()">
-      <option value="">All classes</option>
-      {% for c in classes %}{% if c.is_active or c.id == class_id %}<option value="{{ c.id }}" {{ 'selected' if c.id == class_id }}>{{ c.name }}</option>{% endif %}{% endfor %}
-    </select>
-  </label>
-  <label>Teacher
-    <select name="teacher_id" onchange="this.form.submit()">
-      <option value="">All teachers</option>
-      {% for t in teachers %}<option value="{{ t.id }}" {{ 'selected' if t.id == teacher_id }}>{{ t.name }}</option>{% endfor %}
-    </select>
-  </label>
-  <noscript><button type="submit" class="btn btn-ghost btn-sm">Filter</button></noscript>
+<div class="tt-tabs">
+  {% for c in timetables %}<a class="btn btn-sm {{ 'btn-primary' if current and c.id == current.id else 'btn-ghost' }}" href="{{ url_for('admin.timetable', class_id=c.id) }}">{{ c.name }}</a>{% endfor %}
+  {% if has_other %}<a class="btn btn-sm {{ 'btn-primary' if not current else 'btn-ghost' }}" href="{{ url_for('admin.timetable', class_id=0) }}">Other lessons</a>{% endif %}
+</div>
+
+<details class="tt-settings"{% if not timetables %} open{% endif %}>
+<summary>New timetable, rename or delete</summary>
+<form method="POST" action="{{ url_for('admin.timetable_create') }}" class="filter-bar">
+  <label>New timetable <input type="text" name="name" maxlength="60" required placeholder="e.g. Year 8, Transition, Bridging"></label>
+  <button type="submit" class="btn btn-ghost btn-sm">Create</button>
 </form>
 
-<h3 class="section-heading">Upcoming &amp; live ({{ upcoming|length }})</h3>
-{% if upcoming %}
-<div class="appointment-list">{% for m in upcoming %}{{ lesson_row(m) }}{% endfor %}</div>
-{% else %}
-<div class="empty-state">Nothing on the timetable{{ ' for this selection' if class_id or teacher_id }}. <a href="{{ url_for('admin.timetable_new', class_id=class_id, teacher_id=teacher_id) }}">Add a lesson</a>.</div>
+{% if current %}
+<div class="filter-bar">
+  <form method="POST" action="{{ url_for('admin.timetable_rename', class_id=current.id) }}">
+    <label>Name <input type="text" name="name" maxlength="60" required value="{{ current.name }}"></label>
+    <button type="submit" class="btn btn-ghost btn-sm">Rename</button>
+  </form>
+  <form method="POST" action="{{ url_for('admin.timetable_remove', class_id=current.id) }}"
+        data-confirm="Its coming lessons will be cancelled and their links will stop working."
+        data-confirm-title="Delete this timetable?" data-confirm-action="Delete" data-confirm-tone="danger">
+    <button type="submit" class="btn btn-ghost btn-sm">Delete timetable</button>
+  </form>
+</div>
+{% endif %}
+</details>
+
+{% if current and current.has_period() %}
+<form method="POST" action="{{ url_for('admin.timetable_period', class_id=current.id) }}" class="filter-bar">
+  <label>Starts on <input type="date" name="starts_on" required value="{{ current.starts_on or default_start }}"></label>
+  <label>Number of months <input type="number" name="months" min="1" max="24" required value="{{ current.months or '' }}"></label>
+  <button type="submit" class="btn btn-ghost btn-sm">Save period</button>
+</form>
+{% if summary %}
+<div class="tt-summary">
+  <strong>{{ summary.total }} sessions</strong> from {{ current.starts_on.strftime('%d %b %Y') }} to {{ summary.last_day.strftime('%d %b %Y') }}:
+  {{ summary.held }} held, {{ summary.coming }} still to come{% if summary.missed %}, {{ summary.missed }} not held{% endif %}.
+</div>
+{% endif %}
 {% endif %}
 
-{% if past %}
-<h3 class="section-heading">Past &amp; cancelled</h3>
-<div class="appointment-list">{% for m in past %}{{ lesson_row(m, True) }}{% endfor %}</div>
+{% if teachers %}
+<div class="tt-colours">
+  <strong>Teacher colours</strong>
+  {% for teacher in teachers %}{% set colour = teacher.teacher_profile.colour %}
+  <form method="POST" action="{{ url_for('admin.teacher_colour', user_id=teacher.id) }}" class="tt-colour">
+    <input type="hidden" name="class_id" value="{{ class_id }}">
+    <label class="{{ '' if colour else 'is-unset' }}" title="Choose a colour for {{ teacher.name }}">
+      <input type="color" name="colour" value="{{ colour or '#888888' }}" onchange="this.form.submit()">
+      {{ teacher.name }}
+    </label>
+    {% if colour %}<button type="submit" name="clear" value="1" title="Remove colour" aria-label="Remove {{ teacher.name }}'s colour">&times;</button>{% endif %}
+    <noscript><button type="submit">Save</button></noscript>
+  </form>
+  {% endfor %}
+</div>
 {% endif %}
+
+{% if total %}
+{# Weekdays always show, like a school timetable; the weekend only when it is used. #}
+{% set columns = [] %}
+{% for name, slots in days %}{% if loop.index0 < 5 or slots %}{% set _ = columns.append((name, slots)) %}{% endif %}{% endfor %}
+{% set times = [] %}
+{% for name, slots in days %}{% for s in slots %}{% if s.time not in times %}{% set _ = times.append(s.time) %}{% endif %}{% endfor %}{% endfor %}
+<div class="tt-wrap">
+<table class="tt-grid">
+  <thead>
+    <tr><th scope="col">Time</th>{% for name, slots in columns %}<th scope="col">{{ name }}</th>{% endfor %}</tr>
+  </thead>
+  <tbody>
+    {% for time in times|sort %}
+    <tr>
+      <th scope="row">{{ time }}</th>
+      {% for name, slots in columns %}
+      <td>
+        {% for s in slots if s.time == time %}{% set m = s.lesson %}
+        {% set colour = m.host.teacher_profile.colour if m.host.teacher_profile else None %}
+        <div class="tt-cell{{ ' tt-coloured' if colour }}"{% if colour %} style="--teacher: {{ colour }}"{% endif %}>
+          <strong>{{ m.subject or m.title }}</strong>
+          <span>{{ m.host.name }} · {{ m.length_minutes() }} min</span>
+          <div class="tt-actions">
+          {{ guest_link_button(s.live or m, "Copy link") }}
+          {% if s.live %}<a class="btn btn-primary btn-sm tt-stay" href="{{ url_for('meetings.observe', room_code=s.live.room_code) }}">Observe</a>{% endif %}
+          {% if m.status == 'scheduled' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('admin.timetable_edit', meeting_id=m.id) }}">Edit</a>{% endif %}
+          <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.meeting_detail', meeting_id=m.id) }}">Manage</a>
+          {% if m.status == 'scheduled' %}
+          <form method="POST" action="{{ url_for('admin.timetable_delete', meeting_id=m.id) }}"
+                data-confirm="This removes the lesson from every coming week."
+                data-confirm-title="Delete this lesson?" data-confirm-action="Delete" data-confirm-tone="danger">
+            <button type="submit" class="btn btn-ghost btn-sm tt-delete">Delete</button>
+          </form>
+          {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </td>
+      {% endfor %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<div class="empty-state">{% if current %}No lessons on this timetable yet. <a href="{{ url_for('admin.timetable_new', class_id=current.id) }}">Add the first lesson</a>.{% else %}Create your first timetable above.{% endif %}</div>
+{% endif %}
+</div>
 {% endblock %}
